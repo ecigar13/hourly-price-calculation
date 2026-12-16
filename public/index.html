@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,74 +10,269 @@
   <body>
     <main>
       <header>
-        <p class="eyebrow">ROOM TIMESHEET</p>
-        <h1>Hourly Price Calculation</h1>
-        <p>Enter times in Vietnam time (UTC+7). You can preview a price without signing in.</p>
+        <div>
+          <p class="eyebrow" data-i18n="app.eyebrow"></p>
+          <h1 data-i18n="app.title"></h1>
+          <p id="hotel-line" class="hint"></p>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="lang" class="secondary" data-i18n="lang.switch"></button>
+          <button type="button" id="sign-out" class="secondary" data-i18n="nav.signOut" hidden></button>
+        </div>
       </header>
-      <div class="columns">
-        <section aria-labelledby="stay-title">
-          <h2 id="stay-title">New stay</h2>
-          <form id="stay-form" method="post">
-            <fieldset id="stay-fields">
-              <div class="row">
-                <label>Room number or name <input id="room" maxlength="30" required></label>
-                <label>Room type <select id="room-type">
-                  <option value="single">Single room</option>
-                  <option value="double">Double room</option>
-                </select></label>
-              </div>
-              <div class="row">
-                <div>
-                  <label>Check-in <input id="time-in" type="datetime-local" step="1" required></label>
-                  <button type="button" id="check-in-now" class="secondary">Check in now</button>
-                </div>
-                <div>
-                  <label>Checkout <input id="time-out" type="datetime-local" step="1"></label>
-                  <button type="button" id="check-out-now" class="secondary">Check out now</button>
-                </div>
-              </div>
-              <label>Drinks / surcharges (VND) <input id="surcharge" type="number" min="0" max="2147483647" step="1" placeholder="0"></label>
-              <label>Notes <textarea id="notes" maxlength="500" rows="2"></textarea></label>
-              <div class="actions">
-                <button id="save" type="submit" disabled>Save stay</button>
-                <button id="new-stay" type="button" class="secondary">Clear form</button>
-              </div>
-            </fieldset>
-          </form>
-          <p id="save-status" role="status"></p>
-        </section>
-        <div class="details">
-          <section aria-labelledby="price-title">
-            <h2 id="price-title">Price preview</h2>
-            <dl aria-live="polite">
-              <div><dt>Billed hours</dt><dd id="hours">&mdash;</dd></div>
-              <div><dt>Room charge</dt><dd id="room-price">&mdash;</dd></div>
-              <div class="total"><dt>Total (incl. surcharges)</dt><dd id="total">&mdash;</dd></div>
-            </dl>
-            <p id="price-status" role="status">Enter check-in and checkout to calculate a price.</p>
-            <p class="hint">Up to 14 extra minutes do not add an hour. Hourly rates apply even if the stay crosses midnight.</p>
-          </section>
-          <section aria-labelledby="account-title">
-            <h2 id="account-title">Save to Supabase</h2>
-            <form id="sign-in-form" method="post">
-              <label>Email <input id="email" type="email" autocomplete="username" required></label>
-              <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-              <button type="submit" id="sign-in">Sign in</button>
-            </form>
-            <button type="button" id="sign-out" class="secondary" hidden>Sign out</button>
-            <p id="account-status" role="status">Sign in to save and reopen stays.</p>
-          </section>
-        </div>
-      </div>
-      <section id="saved-section" aria-labelledby="saved-title" hidden>
-        <div class="actions">
-          <h2 id="saved-title">Saved stays</h2>
-          <button id="refresh" type="button" class="secondary">Refresh</button>
-        </div>
-        <p class="hint">Open stays and the 50 most recent checkouts.</p>
-        <p id="history-status" role="status"></p>
-        <ul id="stays"></ul>
+      <p id="notice" role="alert"></p>
+
+      <section id="setup" class="narrow" hidden aria-labelledby="setup-title">
+        <h2 id="setup-title" data-i18n="setup.title"></h2>
+        <p data-i18n="setup.intro"></p>
+        <form id="setup-form">
+          <label><span data-i18n="field.yourName"></span> <input id="setup-name" maxlength="40" autocomplete="name" required></label>
+          <label><span data-i18n="field.pin"></span> <input id="setup-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
+          <label><span data-i18n="field.pinAgain"></span> <input id="setup-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
+          <button type="submit" data-i18n="setup.next"></button>
+        </form>
+        <p id="setup-status" role="status"></p>
       </section>
+
+      <section id="enroll" class="narrow" hidden aria-labelledby="enroll-title">
+        <h2 id="enroll-title"></h2>
+        <div id="enroll-scan">
+          <p data-i18n="enroll.scan"></p>
+          <div id="qr"></div>
+          <p><span data-i18n="enroll.manual"></span> <code id="secret"></code></p>
+          <form id="enroll-form">
+            <div id="enroll-pin" hidden>
+              <p data-i18n="enroll.needPin"></p>
+              <label><span data-i18n="field.newPin"></span> <input id="enroll-pin1" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6"></label>
+              <label><span data-i18n="field.pinAgain"></span> <input id="enroll-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6"></label>
+            </div>
+            <label><span data-i18n="field.code"></span> <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+            <div class="actions">
+              <button type="submit" data-i18n="enroll.verify"></button>
+              <button type="button" class="secondary cancel-enroll" data-i18n="enroll.cancel"></button>
+            </div>
+          </form>
+        </div>
+        <div id="enroll-recovery" hidden>
+          <h3 data-i18n="enroll.recoveryTitle"></h3>
+          <p data-i18n="enroll.recoveryHelp"></p>
+          <p id="recovery-code" class="recovery"></p>
+          <label class="check"><input type="checkbox" id="recovery-saved"> <span data-i18n="enroll.saved"></span></label>
+          <div class="actions">
+            <button type="button" id="enroll-finish" data-i18n="enroll.finish"></button>
+            <button type="button" class="secondary cancel-enroll" data-i18n="enroll.cancel"></button>
+          </div>
+        </div>
+        <p id="enroll-status" role="status"></p>
+      </section>
+
+      <section id="sign-in" class="narrow" hidden aria-labelledby="sign-in-title">
+        <h2 id="sign-in-title" data-i18n="signIn.title"></h2>
+        <form id="sign-in-form">
+          <label><span data-i18n="field.name"></span> <select id="staff-name" required></select></label>
+          <label><span data-i18n="field.pin"></span> <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,8}" maxlength="8" required></label>
+          <label id="code-label" hidden><span data-i18n="field.code"></span> <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>
+          <p id="code-hint" class="hint" data-i18n="signIn.codeHint" hidden></p>
+          <button type="submit" id="sign-in-button" data-i18n="signIn.submit"></button>
+        </form>
+        <button type="button" id="forgot" class="link" data-i18n="signIn.forgot" hidden></button>
+        <p id="sign-in-status" role="status"></p>
+      </section>
+
+      <section id="recover" class="narrow" hidden aria-labelledby="recover-title">
+        <h2 id="recover-title" data-i18n="recover.title"></h2>
+        <p data-i18n="recover.intro"></p>
+        <form id="recover-form">
+          <label><span data-i18n="field.name"></span> <input id="recover-name" maxlength="40" required></label>
+          <label><span data-i18n="field.recoveryCode"></span> <input id="recover-code" autocomplete="off" maxlength="40" required></label>
+          <div class="actions">
+            <button type="submit" data-i18n="recover.submit"></button>
+            <button type="button" id="recover-back" class="secondary" data-i18n="recover.back"></button>
+          </div>
+        </form>
+        <p id="recover-status" role="status"></p>
+      </section>
+
+      <section id="pin-change" class="narrow" hidden aria-labelledby="pin-title">
+        <h2 id="pin-title" data-i18n="pin.title"></h2>
+        <p data-i18n="pin.intro"></p>
+        <form id="pin-form">
+          <label><span data-i18n="field.newPin"></span> <input id="new-own-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
+          <label><span data-i18n="field.pinAgain"></span> <input id="new-own-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
+          <button type="submit" data-i18n="pin.submit"></button>
+        </form>
+        <p id="pin-status" role="status"></p>
+      </section>
+
+      <div id="workspace" hidden>
+        <p id="account-status" class="hint" role="status"></p>
+        <nav id="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="rooms" data-i18n="tab.rooms"></button>
+          <button type="button" role="tab" data-tab="stays" data-i18n="tab.stays"></button>
+          <button type="button" role="tab" data-tab="report" data-i18n="tab.report"></button>
+          <button type="button" role="tab" data-tab="flags" data-admin><span data-i18n="tab.flags"></span> <span id="flag-count" class="badge" hidden></span></button>
+          <button type="button" role="tab" data-tab="rates" data-admin data-i18n="tab.rates"></button>
+          <button type="button" role="tab" data-tab="room-list" data-admin data-i18n="tab.roomList"></button>
+          <button type="button" role="tab" data-tab="employees" data-admin data-i18n="tab.employees"></button>
+          <button type="button" role="tab" data-tab="hotel" data-admin data-i18n="tab.hotel"></button>
+          <button type="button" role="tab" data-tab="support" data-admin data-i18n="tab.support"></button>
+        </nav>
+
+        <section id="panel-rooms" role="tabpanel" data-panel="rooms">
+          <div class="actions">
+            <h2 data-i18n="rooms.title"></h2>
+            <button type="button" id="rooms-refresh" class="secondary" data-i18n="btn.refresh"></button>
+          </div>
+          <p id="rooms-counts"></p>
+          <p class="hint" data-i18n="rooms.hint"></p>
+          <ul id="room-grid" class="room-grid"></ul>
+          <p id="rooms-status" role="status"></p>
+        </section>
+
+        <div id="panel-stays" data-panel="stays" class="columns" role="tabpanel">
+          <section aria-labelledby="stay-title">
+            <h2 id="stay-title"></h2>
+            <form id="stay-form">
+              <fieldset id="stay-fields">
+                <div class="row">
+                  <label><span data-i18n="field.room"></span> <select id="room" required></select></label>
+                  <label><span data-i18n="field.roomType"></span> <output id="room-type" for="room">&mdash;</output></label>
+                </div>
+                <div class="row">
+                  <div>
+                    <label><span data-i18n="field.checkIn"></span> <input id="time-in" type="datetime-local" step="1" required></label>
+                    <button type="button" id="check-in-now" class="secondary" data-i18n="btn.now"></button>
+                  </div>
+                  <div>
+                    <label><span data-i18n="field.checkOut"></span> <input id="time-out" type="datetime-local" step="1"></label>
+                    <button type="button" id="check-out-now" class="secondary" data-i18n="btn.now"></button>
+                  </div>
+                </div>
+                <label><span data-i18n="field.surcharge"></span> <input id="surcharge" type="number" min="0" max="2147483647" step="1" placeholder="0"></label>
+                <label><span data-i18n="field.notes"></span> <textarea id="notes" maxlength="500" rows="2"></textarea></label>
+                <details id="adjust">
+                  <summary data-i18n="stay.adjust"></summary>
+                  <p class="hint" data-i18n="stay.adjustHint"></p>
+                  <div class="row">
+                    <label><span data-i18n="field.adjustedTotal"></span> <input id="adjusted-total" type="number" min="0" max="2147483647" step="1"></label>
+                    <label><span data-i18n="field.adjustReason"></span> <input id="adjust-reason" maxlength="200"></label>
+                  </div>
+                </details>
+                <div class="actions">
+                  <button id="save" type="submit" data-i18n="stay.save"></button>
+                  <button id="new-stay" type="button" class="secondary"></button>
+                </div>
+              </fieldset>
+            </form>
+            <p id="save-status" role="status"></p>
+            <div id="history-panel" hidden>
+              <h3 data-i18n="history.title"></h3>
+              <p id="audit-status" role="status"></p>
+              <ol id="audit" class="audit"></ol>
+            </div>
+          </section>
+          <div class="details">
+            <section aria-labelledby="price-title">
+              <h2 id="price-title" data-i18n="price.total"></h2>
+              <dl aria-live="polite">
+                <div><dt data-i18n="price.hours"></dt><dd id="hours">&mdash;</dd></div>
+                <div><dt data-i18n="price.room"></dt><dd id="room-price">&mdash;</dd></div>
+                <div id="calculated-row" hidden><dt data-i18n="price.calculated"></dt><dd id="calculated">&mdash;</dd></div>
+                <div class="total"><dt data-i18n="price.total"></dt><dd id="total">&mdash;</dd></div>
+              </dl>
+              <p id="price-status" role="status"></p>
+            </section>
+            <section aria-labelledby="saved-title">
+              <div class="actions">
+                <h2 id="saved-title" data-i18n="saved.title"></h2>
+                <button id="refresh" type="button" class="secondary" data-i18n="btn.refresh"></button>
+              </div>
+              <p id="stays-status" role="status"></p>
+              <ul id="stays" class="list"></ul>
+            </section>
+          </div>
+        </div>
+
+        <section id="panel-report" role="tabpanel" data-panel="report" class="narrow">
+          <h2 data-i18n="report.title"></h2>
+          <p class="hint" data-i18n="report.intro"></p>
+          <form id="report-form">
+            <label><span data-i18n="report.from"></span> <input id="report-from" type="datetime-local" step="1" required></label>
+            <label><span data-i18n="report.to"></span> <input id="report-to" type="datetime-local" step="1" required></label>
+            <div class="actions">
+              <button type="submit" id="download-report" data-i18n="report.download"></button>
+              <button type="button" id="report-today" class="secondary" data-i18n="report.today"></button>
+            </div>
+          </form>
+          <p id="report-status" role="status"></p>
+        </section>
+
+        <section id="panel-flags" role="tabpanel" data-panel="flags">
+          <h2 data-i18n="flags.title"></h2>
+          <p class="hint" data-i18n="flags.intro"></p>
+          <label class="check"><input type="checkbox" id="flags-all"> <span data-i18n="flags.showAll"></span></label>
+          <p id="flags-status" role="status"></p>
+          <ol id="flag-list" class="flag-list"></ol>
+        </section>
+
+        <section id="panel-rates" role="tabpanel" data-panel="rates">
+          <h2 data-i18n="rates.title"></h2>
+          <p class="hint" data-i18n="rates.intro"></p>
+          <div id="rate-forms" class="columns even"></div>
+          <p id="rates-status" role="status"></p>
+          <h3 data-i18n="rates.history"></h3>
+          <ol id="rate-history" class="list"></ol>
+        </section>
+
+        <section id="panel-room-list" role="tabpanel" data-panel="room-list">
+          <h2 data-i18n="roomList.title"></h2>
+          <p class="hint" data-i18n="roomList.intro"></p>
+          <form id="room-add-form" class="inline">
+            <label><span data-i18n="roomList.number"></span> <input id="new-room" maxlength="30" required></label>
+            <label><span data-i18n="field.roomType"></span> <select id="new-room-type"></select></label>
+            <button type="submit" data-i18n="roomList.add"></button>
+          </form>
+          <p id="room-list-status" role="status"></p>
+          <ul id="room-list" class="list"></ul>
+        </section>
+
+        <section id="panel-employees" role="tabpanel" data-panel="employees" class="narrow">
+          <h2 data-i18n="employees.title"></h2>
+          <form id="employee-form">
+            <label><span data-i18n="employees.action"></span> <select id="employee-action">
+              <option value="add" data-i18n="employees.add"></option>
+              <option value="pin" data-i18n="employees.pin"></option>
+              <option value="disable" data-i18n="employees.disable"></option>
+              <option value="enable" data-i18n="employees.enable"></option>
+            </select></label>
+            <label id="new-name-label"><span data-i18n="employees.newName"></span> <input id="new-name" maxlength="40" required></label>
+            <label id="employee-label" hidden><span data-i18n="employees.employee"></span> <select id="employee" required disabled></select></label>
+            <label id="new-pin-label"><span data-i18n="field.newPin"></span>
+              <input id="new-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required>
+            </label>
+            <button id="apply-employee" data-i18n="employees.apply"></button>
+          </form>
+          <p id="employee-status" role="status"></p>
+        </section>
+
+        <section id="panel-hotel" role="tabpanel" data-panel="hotel" class="narrow">
+          <h2 data-i18n="hotel.title"></h2>
+          <p class="hint" data-i18n="hotel.intro"></p>
+          <form id="hotel-form">
+            <label><span data-i18n="hotel.name"></span> <input id="hotel-name" maxlength="100"></label>
+            <label><span data-i18n="hotel.address"></span> <textarea id="hotel-address" maxlength="200" rows="2"></textarea></label>
+            <button type="submit" data-i18n="hotel.save"></button>
+          </form>
+          <p id="hotel-status" role="status"></p>
+        </section>
+
+        <section id="panel-support" role="tabpanel" data-panel="support" class="narrow">
+          <h2 data-i18n="support.title"></h2>
+          <p data-i18n="support.intro"></p>
+          <button type="button" id="download-support" data-i18n="support.download"></button>
+          <p id="support-status" role="status"></p>
+        </section>
+      </div>
     </main>
   </body>
 </html>

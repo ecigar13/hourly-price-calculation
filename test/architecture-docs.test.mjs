@@ -11,7 +11,8 @@ const walk = (dir) => readdirSync(join(root, dir), { withFileTypes: true }).flat
   return entry.isDirectory() ? walk(path) : [path];
 });
 
-const sourceFiles = ['server.mjs', 'package.json', '.env.example', ...walk('public'), ...walk('supabase'), ...walk('test')];
+const sourceFiles = ['main.mjs', 'server.mjs', 'db.mjs', 'auth.mjs', 'qr.mjs', 'log.mjs', 'staff.mjs', 'package.json', '.env.example',
+  'LICENSE', ...walk('public'), ...walk('test'), ...walk('scripts'), ...walk('.github/workflows')];
 const docs = ['AGENTS.md', 'README.md', ...walk('.github'), ...walk('docs')].filter((path) => path.endsWith('.md'));
 
 test('every source file is described in the architecture overview', () => {

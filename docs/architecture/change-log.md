@@ -2,6 +2,66 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-16 — Version 2.0: manager security, room list, rate history, silent audit, two languages, Windows .exe
+
+- **What:** Rebuilt the app around the agreed design:
+  - First-run setup creates the manager with a 6-digit PIN, an authenticator app (TOTP) and a one-time recovery code; manager sign-in needs PIN plus code; the recovery code replaces a forgotten PIN or lost phone (R16).
+  - All PINs are 6 digits; older 4–8 digit employee PINs must be changed at the next sign-in.
+  - Manager-edited room list with a room status screen (vacant/occupied) and one open stay per room (R11); rooms are picked, not typed.
+  - Rate history edited on a Rates screen; each stay keeps the rate in force at check-in (R12; removes U4, L2, L3).
+  - Price adjustment with a required reason (R13).
+  - Silent audit of every edit with risk reasons, a manager-only Flagged changes screen and one-time reviews (R8, R14, R15).
+  - Hotel name and address editable by the manager, shown in the header and reports (R17).
+  - Vietnamese and English UI and reports (`public/i18n.mjs`).
+  - Error IDs, daily log files and a downloadable support file.
+  - `main.mjs` launcher and a Windows `.exe` built with Node's Single Executable Application support, published by a GitHub Actions release workflow.
+  - MIT license; the repository is public.
+- **Why:** The user asked for these features after the design discussion: no involvement from the developer after installation, manager control over rates, rooms and hotel details, fraud detection through silent audit, two languages, double-click start, and an open-source release eligible for free code signing (SignPath Foundation).
+- **Architecture impact:**
+  - **New components:** `main.mjs` (startup, data location, port, browser), `auth.mjs` (scrypt, TOTP, recovery codes), `qr.mjs` (QR encoder), `log.mjs` (logs), `public/i18n.mjs` (texts and `AppError`), `scripts/build-exe.mjs`, `.github/workflows/release.yml`.
+  - **Server:** routes for setup/recovery/enrollment, rooms, rates, hotel, flags, support, client errors and about. Errors are now stable codes translated in the browser, and unexpected errors are logged with IDs. Edit history became manager-only.
+  - **Database:** schema version 3 adds `rooms`, `rates`, `settings`, `admin_events`, `reviews`, manager security columns, stay adjustment and `rate_id`, and event flag/risk/source columns. The upgrade writes a backup copy first, seeds rooms from saved stays and rates from the old constants, and refuses databases from newer versions.
+  - **Pricing:** `priceStay()` now takes a rate object; `rateAt()` selects it; `roomTypeFor()` and the hard-coded double-room list are gone.
+  - **Trust boundaries:** the manager account now needs a second factor. Whoever completes first-run setup becomes the manager (new L7). Logs stay local.
+  - **Packaging:** the packaged app keeps its data in `%LOCALAPPDATA%\HourlyPriceCalculation`, so replacing the `.exe` keeps data.
+  - **Dependencies:** still none.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `architecture-sync.architecture.md`, this log, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `.github/copilot-instructions.md`, the browser UI, database, local server and pricing instructions, new `security.instructions.md` and `packaging.instructions.md`, `LICENSE`.
+
+## 2026-12-16 — Require sign-in and derive room type from room number
+
+- **What:** The stay workspace requires staff sign-in, employee sessions expire after 10 hours, and the room type is read-only and determined by the room number (R1, R9).
+- **Why:** Staff must sign in before entering rooms, and the correct room rate should not depend on a manual selection.
+- **Architecture impact:** The server sends the session expiry to the browser; it still enforces expiry itself and keeps administrator sessions at 5 minutes. The browser and SQLite store share the room-type resolver; existing stays retain their saved type unless the room changes. No schema migration or change to the rates.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `.github/instructions/browser-ui.instructions.md`, `.github/instructions/local-server.instructions.md`, this log.
+
+## 2026-12-16 — Keep completed stays and their audit history
+
+- **What:** Removed automatic stay and audit expiry (R10). Past days remain available for review and CSV export.
+- **Why:** The front desk wants to keep records locally without adding backups or recovery tooling.
+- **Architecture impact:** Startup and Vietnam midnight no longer delete data or bypass the SQLite delete guards. Schema, pricing, and employee permissions are unchanged.
+- **Docs updated:** `README.md`, `overview.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `.github/copilot-instructions.md`, `.github/instructions/database.instructions.md`, this log.
+
+## 2026-12-16 — One-day retention and administrator-only employee management
+
+- **What:** Added one-time admin setup, in-app employee management, single-session handover, full price deltas and second-level history for all retained stays. Added automatic Vietnam-midnight expiry (R8–R10).
+- **Why:** Keep only a day's completed work on the shared PC while keeping corrections attributable and overnight stays usable.
+- **Architecture impact:** SQLite v2 preserves existing employee identities, guards against reassignment and enables secure deletion. Only the server's daily transaction can retire stays with their events through the app. No remote service or backup process. Windows file permissions remain essential.
+- **Docs updated:** README, `overview.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, Copilot entry point, database and local-server instructions, this log.
+
+## 2026-12-16 — Local SQLite database, staff PINs, audit log, and stay reports
+
+- **What:** Replaced Supabase with a local SQLite file (`data/hourly.db`) through Node's built-in `node:sqlite` (new `db.mjs`). Staff now sign in with a name and a 4–8 digit PIN, managed by the new `staff.mjs` CLI (`npm.cmd run staff -- ...`). Every create and edit appends a row to an append-only `stay_events` audit log, which the UI shows as **Edit history**. Added a CSV **Report** of stays checked out in any chosen period (`GET /api/report`). Removed the Supabase schema file (supabase/schema.sql) and renamed the Supabase instruction file to `database.instructions.md`.
+- **Why:** The user asked to drop hosted databases, embed a SQL database locally, let staff export a daily report with a custom time period, and keep an audit log of who edited which stay.
+- **Architecture impact:**
+  - **Data flow:** browser → local server → `db.mjs` → SQLite file. There is no network dependency and no external service.
+  - **Pricing:** now a single implementation. `db.mjs` stores `priceStay()` results; the SQL pricing functions are gone. Stored prices are kept when rates change (R7).
+  - **Identity:** server-side sessions with random 32-byte tokens, scrypt-hashed PINs, and a lockout of 5 wrong PINs → 5 minutes per name. Replaces Supabase Auth and RLS.
+  - **Sharing:** all staff share all stays (R9), which removes limitation L1.
+  - **Audit:** R8 now records every change with staff, old and new values, and time. Triggers block edits and deletes of `stay_events` and deletes of `stays`.
+  - **Trust boundaries:** the database file is now the trust boundary. New limitations L5 (no sync or automatic backup) and L6 (PINs do not protect the file) are documented. The minimum Node version is now 22.13 (`node:sqlite`).
+  - **Dependencies:** still none.
+- **Docs updated:** `overview.md`, `pricing.architecture.md`, `architecture-sync.architecture.md`, this log, `README.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `.github/copilot-instructions.md`, all four scoped instructions in `.github/instructions/`, `.github/pull_request_template.md`.
+
 ## 2026-12-15 — Project docs for hotel room rates
 
 - **What:** Added `docs/project/hotel-room-rates.md` (AI-oriented domain reference: source-of-truth order, constants with code identifiers, rules R1–R9 with exact formulas and a step-by-step billed-hours procedure, boundary cases, error messages, stay lifecycle, unimplemented items U1–U4, spreadsheet differences D1–D4, limitations L1–L4, decision rules) and `docs/project/glossary.md` (canonical terms → identifiers → UI labels → synonyms).

@@ -1,14 +1,18 @@
 # Pricing Architecture
 
-The pricing rules, where they came from, and why they are implemented twice. Governed by `.github/instructions/pricing.instructions.md`.
+The pricing rules, where they came from, and where they are implemented. Governed by `.github/instructions/pricing.instructions.md`.
 
 ## Rules
 
 1. **Billed hours** = whole elapsed hours, plus one more if the leftover time is **more than 14 minutes** (`remaining > 14 min`). Exactly 14:00 extra does not add an hour; 14:01 does. A stay of 14 minutes or less bills 0 hours.
-2. **Room price**: 0 hours → 0; 1 hour → one-hour rate; n ≥ 2 hours → first-hour rate + (n − 1) × additional-hour rate.
-3. **Total** = room price + surcharge (drinks etc., whole VND ≥ 0).
+2. **Room charge**: 0 hours → 0; 1 hour → one-hour rate; n ≥ 2 hours → first-hour rate + (n − 1) × additional-hour rate.
+3. **Total** = room charge + incidentals (drinks etc., whole VND ≥ 0), unless staff entered an **agreed total** with a reason; then the total is the agreed total (R13).
 4. An open stay (no checkout) has no price. Checkout before check-in is rejected.
-5. Times are Vietnam time (UTC+7) in the UI and `timestamptz` in the database. Stays past midnight are priced hourly.
+5. Times are Vietnam time (UTC+7) in the UI and UTC ISO strings in the database. Stays past midnight are priced hourly.
+6. The **room type** comes from the `rooms` table, which the manager edits. Existing stays keep their saved room type while their room is unchanged (R1).
+7. The **rate** is the latest row of the `rates` history for that room type whose `effective_from` is at or before check-in (`rateAt()`). The manager adds rates on the **Rates** tab; a new rate is effective from the moment it is saved, so it never changes stays that were checked in earlier, even when they are edited later (R12).
+
+Starting rate card (from `BangGia`, seeded as `defaultRates` effective 1970-01-01):
 
 | BangGia cell | Meaning | Value |
 | --- | --- | ---: |
@@ -16,24 +20,30 @@ The pricing rules, where they came from, and why they are implemented twice. Gov
 | B4 / C4 | One-hour stay, single / double | 100,000 / 130,000 VND |
 | B7 / C7 | First hour of a longer stay, single / double | 100,000 / 130,000 VND |
 | B8 / C8 | Each additional hour, single / double | 30,000 / 40,000 VND |
-| A11–A12 | Double rooms (`Danh sách phòng đôi`) | 302, 402 |
+| A11–A12 | Double rooms (`Danh sách phòng đôi`) | 302, 402 — now entries in the room list |
 
-Examples (single room): 1h 14m → 100,000; 1h 15m → 130,000; 3h → 160,000.
+Examples (single room, starting rates): 1h 14m → 100,000; 1h 15m → 130,000; 3h → 160,000.
 
 ## Where it is implemented
 
-| Implementation | Used for |
-| --- | --- |
-| `public/pricing.mjs` → `priceStay()` | Browser preview; server-side validation before writes. |
-| `supabase/schema.sql` → `hourly_billable_hours()`, `hourly_room_price()` | Generated columns; the saved, authoritative totals. |
+There is one implementation in `public/pricing.mjs`: `rateAt()` selects the rate and `priceStay(timeIn, timeOut, rate, surcharge)` calculates the charge. Errors are `AppError`s with codes (`BAD_RATE`, `BAD_SURCHARGE`, `BAD_CHECKIN`, `BAD_CHECKOUT`, `CHECKOUT_BEFORE_CHECKIN`) translated by `public/i18n.mjs`.
 
-Both were verified equal to a direct port of the original `calculateRoundedHour()` / `calculateHourPrice()` for every second from 0 to 30 hours, single and double (216,002 cases each, no mismatches). Re-run an equivalent comparison when either changes.
+| Caller | Used for |
+| --- | --- |
+| `public/app.mjs` | Show the read-only room type and preview the price with the rates from `GET /api/rates`. |
+| `server.mjs` → `validateStay()` | Shape checks (times, incidentals, agreed total, reason). |
+| `db.mjs` → `createStay()` / `updateStay()` | Resolve the room type from `rooms`, the rate with `rateAt()`, and store `rate_id`, `billed_hours`, `room_price`, `total_price`. Clients send neither room type, rate nor prices. |
+| `db.mjs` → `setRate()` | Append a rate effective now; the change is recorded in `admin_events` as high risk. |
+
+Saved prices are stored, not recomputed on read. Editing a stay reprices it with the rate in force at its check-in time, so a later rate change does not alter it.
+
+`priceStay()` and the former SQL functions were verified equal to a direct port of the original `calculateRoundedHour()` / `calculateHourPrice()` for every second from 0 to 30 hours, single and double (216,002 cases each, no mismatches). Re-run an equivalent comparison when R2 or R3 changes.
 
 ## Intentional differences from the Apps Script
 
-- **Room type:** the script chose rates by tab (`PhongDon` vs `PhongDoi`) and never read A11–A12; the app defaults by room number (302/402 → double) and lets staff override.
-- **Rates are code constants**, not editable cells. Changing them is a code + migration change.
+- **Room type:** the script chose rates by tab (`PhongDon` vs `PhongDoi`) and never read A11–A12; the app takes the room type from the manager's room list.
+- **Rate changes** keep a history; each stay uses the rate in force at its check-in. The sheet's single editable rate card repriced every formula.
 - **Open stay:** the script produced `#NUM!`; the app shows no price.
 - **Reversed times:** the script billed 0; the app rejects the input.
-- **Edit audit:** the script stamped Y/Z when a box was unchecked or D/E typed; the app stamps when a saved check-in changes or an already-set checkout changes.
+- **Edit audit:** the script stamped Y/Z; the app records every change silently and flags it for the manager.
 - **Not implemented:** overnight / weekend overnight pricing and the "quá 10 phút" note in BangGia rows 17–20, which have no rates in the sheet.

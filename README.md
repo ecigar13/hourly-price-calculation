@@ -1,41 +1,87 @@
 # Hourly Price Calculation
 
-A local web app for a Windows PC. Preview room prices without an account, then sign in to save check-ins, checkouts, drinks/surcharges, and notes to Supabase.
+A free, open-source app for a small hotel's front desk on one Windows PC. Staff sign in with their name and PIN, tap a room to check guests in and out, add drinks and surcharges, and the app calculates the hourly room price. The manager sets room rates, the room list and the hotel details, and sees every change staff make to saved stays. Everything stays on the PC; no internet connection is needed. The app is in Vietnamese and English.
 
-## Run on Windows
+## Install and start (hotel PC)
 
-With Node.js 22.9 or newer, open a terminal in this folder and run:
+1. Download `HourlyPriceCalculation.exe` from the [Releases](https://github.com/ecigar13/hourly-price-calculation/releases) page.
+2. Put it anywhere (for example on the desktop) and double-click it. A black window opens and the app opens in the web browser. **Keep the black window open** while using the app; close it to stop the app.
+3. Double-clicking the `.exe` again while it is running just opens the app in the browser.
 
-```shell
-npm.cmd start
-```
+Windows may warn that the app is from an unknown publisher until the release is code-signed: choose **More info** → **Run anyway**.
 
-Open http://127.0.0.1:3000 in a web browser. The app only listens on this PC. To check out an open stay, choose **Edit** under **Saved stays**, then **Check out now** (or enter the actual checkout time) and **Save stay**. You can also enter both times and save a completed stay in one step.
+Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v3-….db`). There is no automatic backup; copy that folder if you want one.
 
-## Set up Supabase
+## First start: create the manager
 
-1. Create or choose a Supabase project. Run [`supabase/schema.sql`](supabase/schema.sql) once in its SQL Editor.
-2. Under **Authentication → Users**, create and confirm a staff email/password account. Disable public sign-ups if staff should be provisioned only by an administrator. Each account can read and edit only the stays it saves.
-3. Run `Copy-Item .env.example .env`. In `.env`, set `SUPABASE_URL` to your HTTPS project URL and `SUPABASE_PUBLISHABLE_KEY` to your `sb_publishable_...` key from the project settings. Do not use a secret or service-role key.
-4. Restart the local app and sign in. The token is kept in the tab only; reload or expiration requires signing in again.
+The first time the app opens it asks for the manager account:
 
-Postgres calculates the saved totals and records changes to persisted check-in times and already-set checkout times. The browser preview uses the same rules. Times are entered in Vietnam time (UTC+7) and stored as timestamps with time zone. Enter the next calendar date for a checkout after midnight.
+1. Enter the manager's name and a 6-digit PIN twice.
+2. Install an authenticator app on the manager's phone (Google Authenticator, Microsoft Authenticator or similar), scan the QR code, and type the 6-digit code it shows.
+3. The app shows a **recovery code** once. Write it on paper and keep it safe, tick the box, and choose **Finish**.
 
-## How the spreadsheet prices a stay
+From then on the manager signs in with the PIN **and** the current code from the phone. If the manager forgets the PIN or loses the phone, choose **Forgot the manager PIN or lost the phone?** on the sign-in screen and enter the recovery code; the app then asks for a new PIN, a new authenticator and gives a new recovery code. Every recovery shows up in **Flagged changes**.
 
-Take the number of whole elapsed hours. Add one hour **only when the leftover time is more than 14 minutes**. That includes the first 14 minutes of a stay: at exactly 14 minutes the room charge is zero. At one billed hour, use the one-hour rate; at two or more, use the first-hour rate plus the additional-hour rate for each remaining billed hour.
+Then the manager:
+
+- **Hotel:** enters the hotel name and address (shown at the top of the app and in every report).
+- **Room list:** adds each room with its type (single or double). Rooms cannot be renamed or deleted; mark a room as not in use instead.
+- **Employees:** adds each employee with their own 6-digit PIN, resets PINs, disables or re-enables employees.
+- **Rates:** checks the hourly rates and changes them when needed.
+
+Manager access ends after 5 minutes; employee access after 10 hours. Only one person is signed in at a time, so sign out at every handover. Five wrong PINs or codes lock that name for 5 minutes.
+
+## Daily use
+
+- **Rooms** shows every room as vacant (green) or occupied (red, with check-in time and who checked in).
+- **Check in:** tap a vacant room. Check-in is filled with the current time; add drinks or notes and choose **Save stay**. A blank checkout keeps the stay open.
+- **Check out:** tap the occupied room. Checkout is filled with the current time; check the total and choose **Save stay**.
+- **Adjust price:** if the agreed total differs from the calculated total, open **Adjust price** on a checked-out stay and enter the agreed total and a reason.
+- **Stays** lists all saved stays; choose **Edit** to correct one. All staff share the same stays.
+- **Report:** choose **From** and **To** (Vietnam time), or **Today**, then **Download CSV**. The file lists every stay checked out in that period with prices, notes, who checked it in and who last edited it, then totals. It opens in Excel and uses the language currently chosen.
+- **Tiếng Việt / English** in the top corner switches the language.
+
+## What the manager sees
+
+Staff are not told, but every change is recorded. **Flagged changes** lists every edit to a saved stay (except a normal checkout) and every manager change: who changed what, from what, to what, and when. Changes that may hide money are marked **High risk**: price adjusted by hand, total went down, checkout moved earlier, check-in moved later, cheaper room type, a checked-out stay reopened, an edit after the manager reviewed it, or an edit more than 24 hours after checkout. Rate changes and recovery-code use are also high risk. Choose **Mark reviewed** (with an optional note) once you have checked a change. Opening a stay as manager shows its full **Edit history**. Nothing in the history can be edited or deleted.
+
+## When something goes wrong
+
+Unexpected problems show a message with an error ID such as `E-20261216-A1B2C3`, and are written to the `logs` folder next to the database. The manager can open **Support** → **Download support file** and send that file to the developer. It contains the app version, record counts and recent error messages, never PINs, codes or stay details. Nothing is sent automatically.
+
+## How prices are calculated
+
+Take the number of whole elapsed hours. Add one hour **only when the leftover time is more than 14 minutes**. That includes the first 14 minutes of a stay: at exactly 14 minutes the room charge is zero. At one billed hour, use the one-hour rate; at two or more, use the first-hour rate plus the additional-hour rate for each remaining billed hour. Drinks and other surcharges are added after the room charge.
+
+Starting rates (the manager can change them on **Rates**):
 
 | Room | One billed hour | First hour of a longer stay | Each additional billed hour |
 | --- | ---: | ---: | ---: |
 | Single | 100,000 VND | 100,000 VND | 30,000 VND |
 | Double | 130,000 VND | 130,000 VND | 40,000 VND |
 
-Rooms `302` and `402` default to double; other rooms default to single. The default can be overridden. Drinks and other surcharges are added after the room charge. For example, 1h 14m in a single room is 100,000 VND; 1h 15m is 130,000 VND before extras. A blank checkout keeps the stay open without showing a total, and reversed times are rejected.
+For example, 1h 14m in a single room is 100,000 VND; 1h 15m is 130,000 VND before extras. A new rate applies to stays checked in after it is saved; stays checked in earlier keep their rate, even when edited later. The room type comes from the room list. A blank checkout keeps the stay open without a total, and reversed times are rejected. Stays that cross midnight are priced hourly; the overnight notes in the old spreadsheet had no rates and are not used.
 
-The overnight and weekend notes in `BangGia` do not show complete rates and are not referenced by either supplied script. This app uses **hourly pricing only**, even for stays that cross midnight.
+## Protecting the data
 
-## Architecture and AI guidance
+The PINs and the authenticator protect the app, not the database file. Anyone who can use the Windows account running the app can copy or change the file. If that matters, run the app under a separate Windows account and give employees a standard account without access to `%LOCALAPPDATA%\HourlyPriceCalculation` of the app's account.
+
+## For developers
+
+Requires Node.js 22.13 or newer (Node.js 26.9 or newer to build the `.exe`). There are no npm dependencies.
+
+```shell
+npm.cmd start          # http://127.0.0.1:3000, data in data\hourly.db (see .env.example)
+npm.cmd test           # Node's built-in test runner
+npm.cmd run build:exe  # dist\HourlyPriceCalculation.exe
+```
+
+`npm.cmd run staff -- init "<name>"` creates the manager from a terminal instead of the first-run screen; the manager adds the authenticator at first sign-in. Pushing a tag such as `v2.0.0` runs `.github/workflows/release.yml`, which tests, builds the `.exe` and publishes it as a GitHub release.
+
+**Code signing:** unsigned `.exe` files trigger Windows SmartScreen warnings. As an open-source project, this app can apply for a free certificate from [SignPath Foundation](https://signpath.org/); once approved, add their signing step to the release workflow.
 
 [`docs/project/hotel-room-rates.md`](docs/project/hotel-room-rates.md) is the domain reference for AI agents: rules, formulas, boundary cases, and open questions ([glossary](docs/project/glossary.md)). [`docs/architecture/overview.md`](docs/architecture/overview.md) explains how the app works, and [`docs/architecture/pricing.architecture.md`](docs/architecture/pricing.architecture.md) explains the pricing rules. AI coding agents start at [`.github/copilot-instructions.md`](.github/copilot-instructions.md) (or `AGENTS.md`). Every change must add an entry to [`docs/architecture/change-log.md`](docs/architecture/change-log.md) explaining what changed and how it affects the architecture.
 
-Run the Node tests with `npm.cmd test`. If you change rates, update both `public/pricing.mjs` and the database functions in `supabase/schema.sql`; an existing database needs a migration that also decides whether to recalculate stored totals.
+## License
+
+[MIT](LICENSE)

@@ -14,8 +14,10 @@ Code and its explanation change together. A change is not complete until `docs/a
 | File added, removed, or renamed | Update the source file map in `overview.md`; update `applyTo` in the matching `.github/instructions/*.instructions.md`, or add a new instruction file. New `public/` files also go in the `assets` map in `server.mjs`. |
 | Route, request/response shape, validation, or security header changed | Update the "Local server" route table and "Trust boundaries" in `overview.md`. |
 | UI flow, fields, or saved-stay behavior changed | Update "Browser" in `overview.md` and usage in `README.md`. |
-| Table, column, grant, policy, trigger, or function changed | Update "Database" in `overview.md`; add a migration once a real database exists. |
-| Rate, grace minutes, rounding, room type, or time zone changed | Change `pricing.mjs` and the SQL functions together; update `pricing.architecture.md`, the rate constants and boundary tables in `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, the README rate table, the grace-period hint in `public/index.html`, and pricing tests. |
+| Table, column, index, or trigger changed | Update "Database" in `overview.md`; add a `user_version` upgrade step in `db.mjs` (databases already exist on front-desk PCs). |
+| Rate, grace minutes, rounding, room type, or time zone changed | Change `pricing.mjs`; update `pricing.architecture.md`, the constants and boundary tables in `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `README.md`, and pricing tests. (Rate amounts themselves are data the manager edits in the app.) |
+| User-facing text added or changed | Add the key to both `messages.en` and `messages.vi` in `public/i18n.mjs`. |
+| Startup, data location, `.exe` build or release changed | Update "Where data lives" in `overview.md`, the install section of `README.md`, and `packaging.instructions.md`. |
 | Front-desk workflow or business rule changed (e.g. shared accounts, overnight rates) | Update `docs/project/hotel-room-rates.md` (keep rule IDs stable) and, for new terms, `docs/project/glossary.md`. |
 | New dependency, runtime, hosting model (e.g. moving from the local PC to a hosted web app) | Update the big-picture diagram and trust boundaries in `overview.md`, and explain the decision in the change-log entry. |
 | New convention for AI agents | Add or edit a file in `.github/instructions/` and point to it from `.github/copilot-instructions.md`. |

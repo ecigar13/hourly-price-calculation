@@ -1,0 +1,39 @@
+name: Test and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+      - run: npm test
+
+  release:
+    # Push a tag such as v2.0.0 to build HourlyPriceCalculation.exe and attach it to a GitHub release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.x
+      - run: npm run build:exe
+      # Code signing (for example with SignPath Foundation) goes here once the project is approved.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/HourlyPriceCalculation.exe --title "${{ github.ref_name }}" --generate-notes

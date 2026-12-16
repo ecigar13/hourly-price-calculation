@@ -1,74 +1,431 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { hashSecret, newRecoveryCode, newTotpSecret, normalizeRecoveryCode, totpCode, totpStep } from '../auth.mjs';
+import { openDatabase } from '../db.mjs';
+import { createLogger } from '../log.mjs';
 import { buildServer } from '../server.mjs';
 
-const id = '23c09a78-1b6d-49f1-8b13-2ee38b2b9fb0';
-const openStay = {
-  room: '302', room_type: 'double', time_in: '2026-12-16T16:30:00.000Z',
-  time_out: null, surcharge: 10000, notes: 'Drinks',
-};
+const openStay = { room: '302', time_in: '2026-12-16T16:30:00.000Z', time_out: null, surcharge: 10000, notes: 'Drinks' };
+const json = { 'Content-Type': 'application/json' };
+const startTime = Date.parse('2026-12-16T18:00:00.000Z');
 
-async function start(t, options) {
-  const server = buildServer(options);
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+async function listen(t, store, clock, extra = {}) {
+  const logger = createLogger(null, { now: () => clock.now });
+  const server = buildServer({ store, clock: () => clock.now, logger, version: '9.9.9', ...extra });
+  t.after(() => new Promise((resolve) => server.close(() => { store.close(); resolve(); })));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return `http://127.0.0.1:${server.address().port}`;
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, { method = 'GET', headers = {}, body } = {}) => {
+    const response = await fetch(`${base}${path}`, { method, headers: body ? { ...json, ...headers } : headers, body: body && JSON.stringify(body) });
+    const type = response.headers.get('content-type') ?? '';
+    return { status: response.status, body: type.startsWith('application/json') ? await response.json()
+      : new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer()) };
+  };
+  return { base, call, logger };
 }
 
-test('sign-in, saving an open stay, and checking out use the user token and editable fields only', async (t) => {
-  const calls = [];
-  const base = await start(t, {
-    url: 'https://example.supabase.co', key: 'sb_publishable_test',
-    request: async (url, options) => {
-      calls.push({ url, ...options });
-      if (url.pathname.startsWith('/auth/')) return Response.json({ access_token: 'test.jwt', refresh_token: 'unused' });
-      if (options.method === 'GET') return Response.json(url.searchParams.get('time_out') === 'is.null' ? [{ id, ...openStay }] : []);
-      return Response.json([{ id, ...JSON.parse(options.body), total_price: options.method === 'PATCH' ? 180000 : null }]);
-    },
-  });
-  const json = { 'Content-Type': 'application/json' };
-  const signIn = await fetch(`${base}/api/sign-in`, {
-    method: 'POST', headers: json, body: JSON.stringify({ email: 'staff@example.com', password: 'test-only' }),
-  });
-  assert.deepEqual(await signIn.json(), { token: 'test.jwt' });
-  assert.equal(calls[0].url.searchParams.get('grant_type'), 'password');
-  assert.equal(calls[0].headers.apikey, 'sb_publishable_test');
-  const headers = { ...json, Authorization: 'Bearer test.jwt' };
-  const create = await fetch(`${base}/api/stays`, {
-    method: 'POST', headers, body: JSON.stringify({ ...openStay, total_price: 1, user_id: id }),
-  });
-  assert.equal(create.status, 201);
-  assert.equal((await create.json()).total_price, null);
-  assert.deepEqual(JSON.parse(calls[1].body), openStay);
-  assert.equal(calls[1].headers.Prefer, 'return=representation');
-  const history = await fetch(`${base}/api/stays`, { headers });
-  assert.deepEqual(await history.json(), [{ id, ...openStay }]);
-  const checkout = await fetch(`${base}/api/stays/${id}`, {
-    method: 'PATCH', headers, body: JSON.stringify({ ...openStay, time_out: '2026-12-16T17:45:00.000Z' }),
-  });
-  assert.equal(checkout.status, 200);
-  assert.equal((await checkout.json()).total_price, 180000);
-  assert.equal(calls.at(-1).url.searchParams.get('id'), `eq.${id}`);
-  assert.ok(calls.slice(1).every((call) => call.headers.Authorization === 'Bearer test.jwt'));
+async function start(t, { now = startTime } = {}) {
+  const clock = { now };
+  const store = openDatabase(':memory:', { now: () => new Date(clock.now) });
+  const secret = newTotpSecret();
+  const recovery = newRecoveryCode();
+  const owner = store.bootstrapAdmin('Owner', { pin: '111111', totpSecret: secret, totpStep: 0, recoveryHash: hashSecret(normalizeRecoveryCode(recovery)) });
+  store.addStaff('Lan', '123456', owner.id);
+  store.addStaff('Minh', '654321', owner.id);
+  for (const [number, type] of [['101', 'single'], ['103', 'single'], ['302', 'double'], ['402', 'double']]) store.addRoom(number, type, owner.id);
+  const api = await listen(t, store, clock);
+  const code = () => totpCode(secret, totpStep(clock.now));
+  const auth = (token) => ({ Authorization: `Bearer ${token}` });
+  const employee = async (name, pin) => auth((await api.call('/api/sign-in', { method: 'POST', body: { name, pin } })).body.token);
+  const manager = async () => {
+    clock.now += 30_000;
+    const result = await api.call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '111111', code: code() } });
+    assert.equal(result.status, 200);
+    return auth(result.body.token);
+  };
+  return { ...api, store, clock, secret, recovery, code, employee, manager };
+}
+
+test('first run: the manager account is created only after the authenticator and recovery code steps', async (t) => {
+  const clock = { now: startTime };
+  const store = openDatabase(':memory:', { now: () => new Date(clock.now) });
+  const { call } = await listen(t, store, clock);
+  assert.deepEqual((await call('/api/staff')).body, { names: [], manager: null, setup: true, hotel: { name: '', address: '' } });
+  assert.equal((await call('/api/setup/start', { method: 'POST', body: { name: 'Owner', pin: '1234' } })).body.code, 'PIN_FORMAT');
+
+  const started = (await call('/api/setup/start', { method: 'POST', body: { name: 'Owner', pin: '111111' } })).body;
+  assert.match(started.secret, /^[A-Z2-7]{32}$/);
+  assert.match(started.uri, /^otpauth:\/\/totp\//);
+  assert.ok(started.qr.length >= 21 && started.qr.every((row) => /^[01]+$/.test(row)));
+  assert.equal((await call('/api/enroll/finish', { method: 'POST', body: { token: started.token } })).body.code, 'BAD_CODE');
+  assert.equal((await call('/api/staff')).body.setup, true);
+  assert.equal((await call('/api/enroll/verify', { method: 'POST', body: { token: started.token, code: '000000' } })).body.code, 'BAD_CODE');
+
+  const code = totpCode(started.secret, totpStep(clock.now));
+  const verified = await call('/api/enroll/verify', { method: 'POST', body: { token: started.token, code } });
+  assert.match(verified.body.recovery_code, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);
+  const finished = await call('/api/enroll/finish', { method: 'POST', body: { token: started.token } });
+  assert.equal(finished.status, 200);
+  assert.equal(finished.body.admin, true);
+  assert.equal(finished.body.expiresAt, clock.now + 5 * 60_000);
+  assert.deepEqual((await call('/api/staff')).body, { names: ['Owner'], manager: 'Owner', setup: false, hotel: { name: '', address: '' } });
+  assert.equal((await call('/api/setup/start', { method: 'POST', body: { name: 'Other', pin: '222222' } })).status, 409);
+
+  const signIn = (body) => call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '111111', ...body } });
+  assert.equal((await signIn({ code })).status, 401, 'the code used during setup cannot be reused');
+  assert.equal((await signIn({})).status, 401);
+  clock.now += 30_000;
+  assert.equal((await signIn({ code: totpCode(started.secret, totpStep(clock.now)) })).status, 200);
+  const flags = store.flags().items;
+  assert.deepEqual(flags.map((flag) => flag.action), ['manager_created']);
 });
 
-test('preview assets work without Supabase and invalid writes do not reach the database', async (t) => {
-  const base = await start(t);
-  assert.match(await (await fetch(base)).text(), /Hourly Price Calculation/);
-  assert.equal((await fetch(`${base}/api/stays`)).status, 401);
-  const bad = await fetch(`${base}/api/stays`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test.jwt' },
-    body: JSON.stringify({ ...openStay, time_out: '2026-12-16T16:29:00.000Z' }),
-  });
-  assert.equal(bad.status, 400);
-  assert.match((await bad.json()).error, /before check-in/);
-  const unconfigured = await fetch(`${base}/api/sign-in`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'staff@example.com', password: 'test-only' }),
-  });
-  assert.equal(unconfigured.status, 503);
+test('setup and recovery steps expire and limit wrong codes', async (t) => {
+  const clock = { now: startTime };
+  const { call } = await listen(t, openDatabase(':memory:'), clock);
+  const begin = async () => (await call('/api/setup/start', { method: 'POST', body: { name: 'Owner', pin: '111111' } })).body.token;
+  const first = await begin();
+  for (let attempt = 1; attempt < 5; attempt++) {
+    assert.equal((await call('/api/enroll/verify', { method: 'POST', body: { token: first, code: '000000' } })).body.code, 'BAD_CODE');
+  }
+  assert.equal((await call('/api/enroll/verify', { method: 'POST', body: { token: first, code: '000000' } })).status, 429);
+  assert.equal((await call('/api/enroll/verify', { method: 'POST', body: { token: first, code: '000000' } })).status, 410);
+  const second = await begin();
+  clock.now += 15 * 60_000;
+  assert.equal((await call('/api/enroll/verify', { method: 'POST', body: { token: second, code: '000000' } })).status, 410);
+});
+
+test('the recovery code replaces a forgotten manager PIN, the authenticator and the recovery code itself', async (t) => {
+  const { call, recovery, store, clock } = await start(t);
+  assert.equal((await call('/api/recover/start', { method: 'POST', body: { name: 'Owner', recovery_code: newRecoveryCode() } })).body.code, 'WRONG_RECOVERY');
+  assert.equal((await call('/api/recover/start', { method: 'POST', body: { name: 'Lan', recovery_code: recovery } })).body.code, 'WRONG_RECOVERY');
+  const started = (await call('/api/recover/start', { method: 'POST', body: { name: 'owner', recovery_code: recovery.toLowerCase() } })).body;
+  assert.equal(started.need_pin, true);
+  const code = totpCode(started.secret, totpStep(clock.now));
+  assert.equal((await call('/api/enroll/verify', { method: 'POST', body: { token: started.token, code } })).body.code, 'PIN_FORMAT');
+  const { recovery_code: next } = (await call('/api/enroll/verify', { method: 'POST', body: { token: started.token, code, pin: '999999' } })).body;
+  assert.equal((await call('/api/enroll/finish', { method: 'POST', body: { token: started.token } })).status, 200);
+
+  clock.now += 30_000;
+  const fresh = totpCode(started.secret, totpStep(clock.now));
+  assert.equal((await call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '111111', code: fresh } })).status, 401);
+  assert.equal((await call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '999999', code: fresh } })).status, 200);
+  assert.equal((await call('/api/recover/start', { method: 'POST', body: { name: 'Owner', recovery_code: recovery } })).status, 400);
+  assert.equal((await call('/api/recover/start', { method: 'POST', body: { name: 'Owner', recovery_code: next } })).status, 200);
+  const flag = store.flags().items.find((item) => item.action === 'manager_recovered');
+  assert.deepEqual([flag.risk, flag.reasons], ['high', ['manager_recovered']]);
+});
+
+test('a manager without an authenticator must add one at sign-in, and wrong attempts lock the name', async (t) => {
+  const clock = { now: startTime };
+  const store = openDatabase(':memory:');
+  store.bootstrapAdmin('Owner', { pin: '111111', source: 'cli' });
+  const { call } = await listen(t, store, clock);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal((await call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '000000' } })).status, 401);
+  }
+  assert.equal((await call('/api/sign-in', { method: 'POST', body: { name: ' OWNER ', pin: '111111' } })).status, 429);
+  clock.now += 5 * 60_000 + 1;
+  const { enroll } = (await call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '111111' } })).body;
+  const stale = (await call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '111111' } })).body.enroll;
+  assert.equal(enroll.need_pin, false);
+  await call('/api/enroll/verify', { method: 'POST', body: { token: enroll.token, code: totpCode(enroll.secret, totpStep(clock.now)) } });
+  await call('/api/enroll/verify', { method: 'POST', body: { token: stale.token, code: totpCode(stale.secret, totpStep(clock.now)) } });
+  const session = await call('/api/enroll/finish', { method: 'POST', body: { token: enroll.token } });
+  assert.equal(session.body.admin, true);
+  assert.equal((await call('/api/enroll/finish', { method: 'POST', body: { token: stale.token } })).status, 410, 'a second pending enrollment cannot replace the new authenticator');
+  assert.equal((await call('/api/sign-in', { method: 'POST', body: { name: 'Owner', pin: '111111' } })).status, 401);
+});
+
+test('rooms come from the list, two open stays in one room are refused, and room status follows stays', async (t) => {
+  const { call, employee, manager } = await start(t);
+  const lan = await employee('Lan', '123456');
+  const created = await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, room: ' 302 ', total_price: 1 } });
+  assert.equal(created.status, 201);
+  assert.deepEqual([created.body.room, created.body.room_type, created.body.total_price, created.body.created_by], ['302', 'double', null, 'Lan']);
+  assert.equal((await call('/api/stays', { method: 'POST', headers: lan, body: openStay })).body.code, 'ROOM_OCCUPIED');
+  assert.equal((await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, room: '999' } })).body.code, 'ROOM_UNKNOWN');
+
+  const rooms = (await call('/api/rooms', { headers: lan })).body;
+  assert.deepEqual(rooms.map((room) => [room.number, Boolean(room.stay)]), [['101', false], ['103', false], ['302', true], ['402', false]]);
+  assert.equal(rooms[2].stay.created_by, 'Lan');
+  assert.equal((await call('/api/rooms', { method: 'POST', headers: lan, body: { action: 'add', number: '501', room_type: 'single' } })).status, 403);
+
+  const owner = await manager();
+  assert.equal((await call('/api/rooms', { method: 'POST', headers: owner, body: { action: 'add', number: '101', room_type: 'single' } })).status, 409);
+  await call('/api/rooms', { method: 'POST', headers: owner, body: { action: 'update', number: '103', room_type: 'single', active: false } });
+  const minh = await employee('Minh', '654321');
+  assert.equal((await call('/api/stays', { method: 'POST', headers: minh, body: { ...openStay, room: '103' } })).body.code, 'ROOM_INACTIVE');
+  const checkout = await call(`/api/stays/${created.body.id}`, { method: 'PATCH', headers: minh, body: { ...openStay, time_out: '2026-12-16T18:45:00.000Z' } });
+  assert.deepEqual([checkout.body.total_price, checkout.body.created_by, checkout.body.updated_by], [220000, 'Lan', 'Minh']);
+  assert.equal((await call('/api/rooms', { headers: minh })).body[2].stay, null);
+});
+
+test('every edit after checkout is logged silently and flagged for the manager with risk reasons', async (t) => {
+  const { call, employee, manager } = await start(t);
+  const lan = await employee('Lan', '123456');
+  const { id } = (await call('/api/stays', { method: 'POST', headers: lan, body: openStay })).body;
+  const checkout = { ...openStay, time_out: '2026-12-16T19:30:00.000Z' };
+  await call(`/api/stays/${id}`, { method: 'PATCH', headers: lan, body: checkout });
+  await call(`/api/stays/${id}`, { method: 'PATCH', headers: lan, body: { ...checkout, time_out: '2026-12-16T17:30:00.000Z', room: '101' } });
+  assert.equal((await call(`/api/stays/${id}/history`, { headers: lan })).status, 403, 'staff cannot see the edit history');
+
+  const owner = await manager();
+  const history = (await call(`/api/stays/${id}/history`, { headers: owner })).body;
+  assert.deepEqual(history.map((event) => [event.staff, event.action, event.flagged]), [['Lan', 'created', false], ['Lan', 'updated', false], ['Lan', 'updated', true]]);
+  assert.deepEqual(history[2].reasons, ['total_decreased', 'checkout_earlier', 'cheaper_room']);
+  assert.deepEqual(history[2].changes.room, { from: '302', to: '101' });
+
+  const flags = (await call('/api/flags', { headers: owner })).body;
+  const stayFlag = flags.items.find((item) => item.kind === 'stay');
+  assert.deepEqual([stayFlag.staff, stayFlag.subject, stayFlag.risk, stayFlag.stay_id], ['Lan', '101', 'high', id]);
+  const before = flags.unreviewed;
+  const reviewed = await call('/api/flags/review', { method: 'POST', headers: owner, body: { kind: 'stay', id: stayFlag.id, note: 'Asked Lan' } });
+  assert.equal(reviewed.body.unreviewed, before - 1);
+  assert.equal((await call('/api/flags/review', { method: 'POST', headers: owner, body: { kind: 'stay', id: stayFlag.id, note: '' } })).status, 409);
+  assert.ok(!(await call('/api/flags', { headers: owner })).body.items.some((item) => item.id === stayFlag.id && item.kind === 'stay'));
+  assert.equal((await call('/api/flags?all=1', { headers: owner })).body.items.find((item) => item.kind === 'stay').review_note, 'Asked Lan');
+
+  // One person is signed in at a time on the hotel PC, so Lan signs in again.
+  const lanAgain = await employee('Lan', '123456');
+  assert.equal((await call('/api/flags', { headers: lanAgain })).status, 403);
+  await call(`/api/stays/${id}`, { method: 'PATCH', headers: lanAgain, body: { ...checkout, room: '101', notes: 'Later' } });
+  const last = (await call(`/api/stays/${id}/history`, { headers: await manager() })).body.at(-1);
+  assert.ok(last.reasons.includes('after_review'));
+});
+
+test('a price adjustment needs a checkout and a reason, sets the total, and is always high risk', async (t) => {
+  const { call, employee, manager } = await start(t);
+  const lan = await employee('Lan', '123456');
+  const closed = { ...openStay, time_out: '2026-12-16T19:30:00.000Z' };
+  assert.equal((await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, adjusted_total: 100000, adjustment_reason: 'Regular' } })).body.code, 'ADJUST_NEEDS_CHECKOUT');
+  assert.equal((await call('/api/stays', { method: 'POST', headers: lan, body: { ...closed, adjusted_total: 100000, adjustment_reason: ' ' } })).body.code, 'ADJUST_NEEDS_REASON');
+  const stay = (await call('/api/stays', { method: 'POST', headers: lan, body: { ...closed, adjusted_total: 150000, adjustment_reason: 'Regular guest' } })).body;
+  assert.deepEqual([stay.room_price, stay.adjusted_total, stay.total_price], [210000, 150000, 150000]);
+  const owner = await manager();
+  const flag = (await call('/api/flags', { headers: owner })).body.items.find((item) => item.kind === 'stay');
+  assert.deepEqual([flag.action, flag.risk, flag.reasons], ['created', 'high', ['price_adjusted']]);
+  const query = new URLSearchParams({ from: '2026-12-16T00:00:00.000Z', to: '2026-12-17T00:00:00.000Z' });
+  assert.match((await call(`/api/report?${query}`, { headers: await employee('Lan', '123456') })).body, /,210000,10000,150000,Regular guest,150000,Drinks,/);
+});
+
+test('rate changes apply from now on, saved stays keep their rate, and every change is flagged', async (t) => {
+  const { call, employee, manager, clock } = await start(t);
+  let lan = await employee('Lan', '123456');
+  const old = (await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, room: '101' } })).body;
+  const rate = { room_type: 'single', one_hour: 120000, first_hour: 120000, additional_hour: 50000, reason: 'New year' };
+  assert.equal((await call('/api/rates', { method: 'POST', headers: lan, body: rate })).status, 403);
+  let owner = await manager();
+  assert.equal((await call('/api/rates', { method: 'POST', headers: owner, body: { ...rate, one_hour: -1 } })).body.code, 'BAD_RATE');
+  const saved = (await call('/api/rates', { method: 'POST', headers: owner, body: rate })).body;
+  assert.equal(saved.current.single.one_hour, 120000);
+  assert.equal(saved.rates.length, 3);
+  assert.equal((await call('/api/rates', { method: 'POST', headers: owner, body: rate })).body.code, 'RATE_UNCHANGED');
+
+  lan = await employee('Lan', '123456');
+  const checkoutOld = await call(`/api/stays/${old.id}`, { method: 'PATCH', headers: lan, body: { ...openStay, room: '101', time_out: '2026-12-16T18:30:00.000Z' } });
+  assert.equal(checkoutOld.body.room_price, 130000, 'old single rate: 100,000 + 30,000');
+  const later = new Date(clock.now + 60_000).toISOString();
+  const fresh = (await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, room: '103', time_in: later, time_out: new Date(clock.now + 2 * 3_600_000 + 60_000).toISOString() } })).body;
+  assert.equal(fresh.room_price, 170000);
+  assert.notEqual(fresh.rate_id, checkoutOld.body.rate_id);
+  owner = await manager();
+  const flag = (await call('/api/flags', { headers: owner })).body.items.find((item) => item.action === 'rate_changed');
+  assert.deepEqual([flag.subject, flag.risk, flag.changes.one_hour, flag.changes.reason.to], ['single', 'high', { from: 100000, to: 120000 }, 'New year']);
+});
+
+test('the manager edits the hotel name and address, which appear on every screen and report', async (t) => {
+  const { call, employee, manager } = await start(t);
+  const lan = await employee('Lan', '123456');
+  const hotel = { name: 'Đà Lan 1', address: '12 Lê Lợi, Huế' };
+  assert.equal((await call('/api/hotel', { method: 'POST', headers: lan, body: hotel })).status, 403);
+  const owner = await manager();
+  assert.deepEqual((await call('/api/hotel', { method: 'POST', headers: owner, body: hotel })).body, hotel);
+  assert.deepEqual((await call('/api/staff')).body.hotel, hotel);
+  const flag = (await call('/api/flags', { headers: owner })).body.items.find((item) => item.action === 'hotel_updated');
+  assert.deepEqual(flag.changes.hotel_name, { from: '', to: 'Đà Lan 1' });
+  const query = new URLSearchParams({ from: '2026-12-16T00:00:00.000Z', to: '2026-12-17T00:00:00.000Z', lang: 'vi' });
+  const csv = (await call(`/api/report?${query}`, { headers: await employee('Lan', '123456') })).body;
+  assert.ok(csv.startsWith('\uFEFFBáo cáo lượt ở'));
+  assert.match(csv, /^Khách sạn,Đà Lan 1\r$/m);
+  assert.match(csv, /^Địa chỉ,"12 Lê Lợi, Huế"\r$/m);
+});
+
+test('the report lists checkouts in the chosen period with totals and neutralized formulas', async (t) => {
+  const { call, employee } = await start(t);
+  const lan = await employee('Lan', '123456');
+  const save = (stay) => call('/api/stays', { method: 'POST', headers: lan, body: stay });
+  await save({ ...openStay, time_out: '2026-12-16T17:30:00.000Z', notes: '=HYPERLINK("x")' });
+  await save({ ...openStay, room: '101', time_in: '2026-12-16T18:00:00.000Z', time_out: '2026-12-16T21:00:00.000Z', surcharge: 0 });
+  await save({ ...openStay, room: '402', time_in: '2026-12-17T18:00:00.000Z', time_out: '2026-12-17T19:00:00.000Z' });
+  await save({ ...openStay, room: '103' });
+  const query = new URLSearchParams({ from: '2026-12-16T16:00:00.000Z', to: '2026-12-16T22:00:00.000Z' });
+  const csv = (await call(`/api/report?${query}`, { headers: lan })).body;
+  assert.ok(csv.startsWith('\uFEFFStay report'));
+  assert.match(csv, /^302,Double room,2026-12-16 23:30:00,2026-12-17 00:30:00,1,130000,10000,,,140000,"'=HYPERLINK\(""x""\)",Lan,Lan,/m);
+  assert.match(csv, /^101,Single room,2026-12-17 01:00:00,2026-12-17 04:00:00,3,160000,0,,,160000,Drinks,Lan,Lan,/m);
+  assert.match(csv, /^Stays checked out,2\r$/m);
+  assert.match(csv, /^Total,300000\r$/m);
+  assert.match(csv, /^Open stays at export,1\r$/m);
+  const reversed = new URLSearchParams({ from: query.get('to'), to: query.get('from') });
+  assert.equal((await call(`/api/report?${reversed}`, { headers: lan })).body.code, 'BAD_REPORT_RANGE');
+  assert.equal((await call(`/api/report?${query}`)).status, 401);
+});
+
+test('employee sessions last ten hours, manager sessions five minutes, and disabled staff lose access', async (t) => {
+  const { call, clock, store, manager } = await start(t);
+  const signedIn = (await call('/api/sign-in', { method: 'POST', body: { name: 'Lan', pin: '123456' } })).body;
+  assert.equal(signedIn.expiresAt, clock.now + 10 * 3_600_000);
+  const lan = { Authorization: `Bearer ${signedIn.token}` };
+  const owner = await manager();
+  assert.equal((await call('/api/stays', { headers: lan })).status, 401, 'one session at a time');
+  clock.now += 5 * 60_000;
+  assert.equal((await call('/api/employees', { headers: owner })).status, 401);
+  const lan2 = { Authorization: `Bearer ${(await call('/api/sign-in', { method: 'POST', body: { name: 'Lan', pin: '123456' } })).body.token}` };
+  clock.now += 10 * 3_600_000 - 1;
+  assert.equal((await call('/api/stays', { headers: lan2 })).status, 200);
+  store.setActive('Lan', false);
+  assert.equal((await call('/api/stays', { headers: lan2 })).status, 401);
+  assert.deepEqual((await call('/api/staff')).body.names, ['Minh', 'Owner']);
+});
+
+test('only the manager manages employees, and the manager PIN changes only through recovery', async (t) => {
+  const { call, employee, manager } = await start(t);
+  const add = { action: 'add', name: 'Mai', pin: '444444', admin: true };
+  const lan = await employee('Lan', '123456');
+  assert.equal((await call('/api/employees', { method: 'POST', headers: lan, body: add })).status, 403);
+  const owner = await manager();
+  assert.equal((await call('/api/employees', { method: 'POST', headers: owner, body: { ...add, pin: '4444' } })).body.code, 'PIN_FORMAT');
+  assert.equal((await call('/api/employees', { method: 'POST', headers: owner, body: add })).status, 200);
+  assert.equal((await call('/api/employees', { method: 'POST', headers: owner, body: { action: 'disable', name: 'Owner' } })).body.code, 'NO_EMPLOYEE');
+  assert.equal((await call('/api/pin', { method: 'POST', headers: owner, body: { pin: '222222' } })).body.code, 'ADMIN_PIN_VIA_RECOVERY');
+  const mai = (await call('/api/sign-in', { method: 'POST', body: { name: 'Mai', pin: '444444' } })).body;
+  assert.deepEqual([mai.admin, mai.must_change_pin], [false, false]);
+});
+
+test('the support file and browser error reports help the developer without exposing secrets', async (t) => {
+  const { call, employee, manager, secret, store } = await start(t);
+  const reported = await call('/api/client-error', { method: 'POST', body: { message: 'x is undefined', stack: 'at app.mjs:1', where: 'error' } });
+  assert.match(reported.body.id, /^E-\d{8}-[0-9A-F]{6}$/);
+  const lan = await employee('Lan', '123456');
+  assert.equal((await call('/api/support', { headers: lan })).status, 403);
+  const owner = await manager();
+  const support = await call('/api/support', { headers: owner });
+  assert.match(support.body, /App version: 9\.9\.9/);
+  assert.match(support.body, /Database schema: 3/);
+  assert.ok(support.body.includes(reported.body.id));
+  assert.ok(!support.body.includes(secret));
+  assert.ok(!support.body.includes('123456'));
+  store.close = () => {};
+  const broken = { ...store, listStays: () => { throw new Error('disk failed'); } };
+  const other = await listen(t, broken, { now: startTime });
+  const session = (await other.call('/api/sign-in', { method: 'POST', body: { name: 'Lan', pin: '123456' } })).body.token;
+  const failed = await other.call('/api/stays', { headers: { Authorization: `Bearer ${session}` } });
+  assert.equal(failed.status, 500);
+  assert.equal(failed.body.code, 'SERVER_ERROR');
+  assert.ok(other.logger.recent().some((line) => line.includes(failed.body.params.id) && line.includes('disk failed')));
+});
+
+test('invalid requests never reach the database and other origins are refused', async (t) => {
+  const { base, call, employee } = await start(t);
+  const page = await (await fetch(base)).text();
+  assert.match(page, /<div id="workspace" hidden>/);
+  assert.equal((await fetch(`${base}/i18n.mjs`)).status, 200);
+  assert.deepEqual((await call('/api/about')).body, { app: 'hourly-price-calculation', version: '9.9.9' });
+  assert.equal((await call('/api/stays')).status, 401);
+  const lan = await employee('Lan', '123456');
+  const bad = await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, time_out: '2026-12-16T16:29:00.000Z' } });
+  assert.deepEqual([bad.status, bad.body.code], [400, 'CHECKOUT_BEFORE_CHECKIN']);
+  assert.equal((await call('/api/stays', { method: 'POST', headers: lan, body: { ...openStay, surcharge: 1.5 } })).body.code, 'BAD_SURCHARGE');
+  assert.deepEqual((await call('/api/stays', { headers: lan })).body, []);
   assert.equal((await fetch(base, { headers: { Origin: 'https://example.com' } })).status, 403);
+});
+
+function makeVersion2Database(path) {
+  const raw = new DatabaseSync(path);
+  const at = '2026-12-01T00:00:00.000Z';
+  raw.exec(`
+    create table staff (id integer primary key, name text not null unique collate nocase, pin_hash text not null,
+      active integer not null default 1, created_at text not null, admin integer not null default 0, revision integer not null default 0);
+    create unique index one_admin on staff(admin) where admin = 1;
+    create table stays (id text primary key, room text not null, room_type text not null, time_in text not null, time_out text,
+      surcharge integer not null default 0, notes text not null default '', billed_hours integer, room_price integer, total_price integer,
+      created_by integer not null references staff (id), created_at text not null, updated_by integer not null references staff (id), updated_at text not null);
+    create table stay_events (id integer primary key, stay_id text not null, staff_id integer not null, action text not null, changes text not null, at text not null);
+    pragma user_version = 2;`);
+  raw.prepare('insert into staff (name, pin_hash, created_at, admin) values (?, ?, ?, ?)').run('Boss', hashSecret('12345678'), at, 1);
+  raw.prepare('insert into staff (name, pin_hash, created_at, admin) values (?, ?, ?, ?)').run('Lan', hashSecret('1234'), at, 0);
+  raw.prepare(`insert into stays values ('11111111-1111-1111-1111-111111111111', '302', 'single', '2026-12-01T01:00:00.000Z',
+    '2026-12-01T03:00:00.000Z', 0, 'old', 2, 130000, 130000, 2, ?, 2, ?)`).run(at, at);
+  raw.prepare(`insert into stay_events (stay_id, staff_id, action, changes, at) values ('11111111-1111-1111-1111-111111111111', 2, 'created', '{}', ?)`).run(at);
+  raw.close();
+}
+
+test('upgrading a version 2 database keeps every record, backs it up first, and asks for 6-digit PINs', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hourly-upgrade-'));
+  const path = join(dir, 'hourly.db');
+  makeVersion2Database(path);
+  const store = openDatabase(path);
+  assert.ok(readdirSync(dir).some((name) => /^hourly\.db\.before-v3-.+\.db$/.test(name)));
+  assert.equal(store.schemaVersion(), 3);
+  assert.deepEqual(store.listRooms().map((room) => [room.number, room.room_type]), [['302', 'single']]);
+  const stay = store.getStay('11111111-1111-1111-1111-111111111111');
+  assert.deepEqual([stay.room_type, stay.total_price, stay.created_by, stay.notes], ['single', 130000, 'Lan', 'old']);
+  assert.ok(stay.rate_id);
+  assert.equal(store.stayHistory(stay.id)[0].flagged, false);
+  assert.equal(store.flags().items.length, 0);
+
+  const clock = { now: startTime };
+  const { call } = await listen(t, store, clock);
+  // Registered after listen() so the database is closed before the folder is removed.
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const lan = (await call('/api/sign-in', { method: 'POST', body: { name: 'Lan', pin: '1234' } })).body;
+  assert.equal(lan.must_change_pin, true);
+  const headers = { Authorization: `Bearer ${lan.token}` };
+  assert.equal((await call('/api/stays', { headers })).body.code, 'PIN_CHANGE_REQUIRED');
+  const changed = (await call('/api/pin', { method: 'POST', headers, body: { pin: '123456' } })).body;
+  assert.equal((await call('/api/stays', { headers: { Authorization: `Bearer ${changed.token}` } })).status, 200);
+  const boss = (await call('/api/sign-in', { method: 'POST', body: { name: 'Boss', pin: '12345678' } })).body;
+  assert.equal(boss.enroll.need_pin, true);
+
+  const again = openDatabase(path);
+  again.close();
+  assert.equal(readdirSync(dir).filter((name) => name.includes('before-v3')).length, 1);
+});
+
+test('the database refuses to change or delete audit records, rates, rooms and stays', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hourly-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'hourly.db');
+  const store = openDatabase(path);
+  const owner = store.bootstrapAdmin('Owner', { pin: '111111' });
+  store.addStaff('Lan', '123456', owner.id);
+  store.addRoom('302', 'double', owner.id);
+  const lan = store.verifyStaff('Lan', '123456');
+  const stay = store.createStay(openStay, lan.id);
+  store.close();
+  assert.ok(existsSync(path));
+  const raw = new DatabaseSync(path);
+  try {
+    for (const [sql, message] of [
+      ['update staff set admin = 1', /identity cannot change/],
+      ["update stay_events set changes = '{}'", /append-only/],
+      ['delete from stay_events', /append-only/],
+      [`delete from stays where id = '${stay.id}'`, /cannot be deleted/],
+      ['update rates set one_hour = 1', /append-only/],
+      ['delete from rates', /append-only/],
+      ["update admin_events set subject = 'x'", /append-only/],
+      ['delete from admin_events', /append-only/],
+      ["update rooms set number = '303'", /cannot change/],
+      ['delete from rooms', /Deactivate/],
+    ]) assert.throws(() => raw.exec(sql), message, sql);
+  } finally {
+    raw.close();
+  }
 });

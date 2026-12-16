@@ -4,96 +4,151 @@ How the Hourly Price Calculation app is put together. Keep this file accurate: e
 
 ## Big picture
 
-The app replaces the "Da Lan 1" Google Sheet and its Apps Script (`onEdit.gs`, `onOpen.gs`). It runs entirely on one Windows PC: a small Node.js server serves a browser UI on `127.0.0.1` and forwards saves to Supabase using the signed-in staff member's token.
+The app replaces the "Da Lan 1" Google Sheet and its Apps Script (`onEdit.gs`, `onOpen.gs`). It runs entirely on one Windows PC with no internet dependency: a small Node.js server serves a browser UI on `127.0.0.1` and stores everything in a local SQLite file through Node's built-in `node:sqlite` module. There are no npm dependencies. The hotel receives a single `HourlyPriceCalculation.exe` (a Node.js Single Executable Application); double-clicking it starts the server and opens the browser.
 
 ```mermaid
 flowchart LR
   subgraph PC["Windows PC"]
+    EXE["HourlyPriceCalculation.exe<br/>main.mjs"]
     UI["Browser UI<br/>index.html, app.mjs, style.css"]
-    P["pricing.mjs<br/>priceStay()"]
+    I["i18n.mjs<br/>vi / en text, AppError"]
+    P["pricing.mjs<br/>rateAt(), priceStay()"]
     S["Local server<br/>server.mjs (127.0.0.1)"]
+    A["auth.mjs, qr.mjs<br/>PIN hash, TOTP, recovery, QR"]
+    L["log.mjs<br/>logs\\app-YYYY-MM-DD.log"]
+    D["db.mjs<br/>node:sqlite"]
+    F[("hourly.db<br/>staff, rooms, rates, stays,<br/>stay_events, admin_events, reviews, settings")]
+    EXE --> S
     UI -- preview --> P
-    UI -- "/api/* (JSON + bearer token)" --> S
-    S -- validate --> P
+    UI -- text --> I
+    UI -- "/api/* (JSON + bearer session token)" --> S
+    S --> A
+    S --> L
+    S --> D
+    D -- "price on save" --> P
+    D --> F
   end
-  subgraph SB["Supabase"]
-    A["Auth<br/>/auth/v1/token"]
-    R["PostgREST<br/>/rest/v1/hourly_stays"]
-    D[("Postgres<br/>hourly_stays + RLS<br/>pricing functions")]
-    R --> D
-  end
-  S -- sign-in --> A
-  S -- "select / insert / update<br/>(user token + publishable key)" --> R
+  Phone["Manager's phone<br/>authenticator app"] -. "6-digit code (typed)" .-> UI
 ```
 
-Pricing runs in two places on purpose: `pricing.mjs` gives an instant preview and validates input, while Postgres computes the saved `billed_hours`, `room_price`, and `total_price`, so stored totals cannot be forged by a client. Details: `pricing.architecture.md`.
+Pricing has a single implementation, `priceStay()` in `pricing.mjs`; `rateAt()` picks the rate in force at check-in from the rate history. The browser uses both for the instant preview; `db.mjs` uses them to compute and store `billed_hours`, `room_price`, `total_price` and `rate_id` on every save, so clients never send prices. Details: `pricing.architecture.md`.
+
+Business rules (permissions, audit, pricing) are enforced by the server and the store, not the UI, so a future automated client (for example an AI agent through MCP) gets the same checks. Audit rows already carry a `source` column (`ui` today; `cli` for the terminal setup tool).
 
 ## Source file map
 
 | Path | Role |
 | --- | --- |
-| `server.mjs` | Local HTTP server: static assets, `/api/sign-in`, `/api/stays` proxy to Supabase, input validation, security headers. |
-| `public/index.html` | Single-page UI: stay form, price preview, sign-in, saved stays list. |
-| `public/app.mjs` | UI behavior: Vietnam-time conversion, preview, sign-in/out, save/edit, saved-stay list. |
-| `public/pricing.mjs` | Pricing rules and rates (`priceStay()`, `roomTypeFor()`); shared by browser and server. |
+| `main.mjs` | Entry point for `npm start` and the `.exe`: chooses the database path (LOCALAPPDATA when packaged), creates the logger, opens the database, finds a free port from 3000 (or opens the copy that is already running), starts the server and opens the browser. Explains startup failures in Vietnamese and English. |
+| `server.mjs` | Local HTTP server (`buildServer()`): static assets, first-run setup and recovery enrollment, sign-in with PIN plus authenticator code for the manager, sessions and lockout, all `/api/*` routes, input validation (`validateStay()`), CSV report (`reportCsv()`), support file, error codes to HTTP statuses, security headers. |
+| `db.mjs` | SQLite store (`openDatabase()`): schema upgrades with a backup copy first, staff and manager security, rooms, rate history, hotel settings, stays priced with `rateAt()` + `priceStay()`, silent audit (`stay_events`, `admin_events`) with risk reasons, reviews, report query. |
+| `auth.mjs` | scrypt hashing for PINs and recovery codes, base32, TOTP (RFC 6238: `totpCode()`, `verifyTotp()` with ±1 step and replay protection), `otpauth://` URI, recovery code generation and normalization. |
+| `qr.mjs` | Dependency-free QR code encoder (`qrMatrix()`, byte mode, error correction M) used to show the authenticator setup code. |
+| `log.mjs` | `createLogger()`: JSON-lines log files per day, 14 days kept, error IDs (`E-YYYYMMDD-XXXXXX`), recent lines for the support file. Never given PINs, codes, tokens or request bodies. |
+| `staff.mjs` | Optional terminal tool `npm.cmd run staff -- init "<name>"` that creates the manager without the first-run screen; the manager then adds an authenticator at first sign-in. |
+| `scripts/build-exe.mjs` | `npm run build:exe`: writes `dist/sea-config.json` and runs `node --build-sea` to produce `dist/HourlyPriceCalculation.exe` with every module and `public/` file in its virtual file system. |
+| `.github/workflows/release.yml` | Runs `npm test` on Windows for pushes and pull requests; on a `v*` tag builds the `.exe` and attaches it to a GitHub release (code signing step to be added). |
+| `public/index.html` | Single-page UI: setup, authenticator enrollment, sign-in, recovery, PIN change, and the signed-in workspace with tabs (Rooms, Stays, Report; manager: Flagged changes, Rates, Room list, Employees, Hotel, Support). All text comes from `data-i18n` keys. |
+| `public/app.mjs` | UI behavior: language choice, view switching, enrollment (QR as SVG), session expiry, room status tiles, stay form with preview and price adjustment, edit history, flagged-change review, rates, room list, employees, hotel, report and support downloads, browser error reporting. |
+| `public/i18n.mjs` | Vietnamese and English dictionaries, `translate()`, `pickLanguage()`, `localeFor()`, and `AppError` (stable error code + English message) shared by browser and server. |
+| `public/pricing.mjs` | Pricing rules (`priceStay()`, `rateAt()`), `defaultRates`, `roomTypes`; shared by browser and server. |
 | `public/style.css` | Styles. |
-| `supabase/schema.sql` | One-time schema: `hourly_stays` table, pricing functions, edit-audit trigger, grants, RLS policies. |
-| `test/pricing.test.mjs` | Pricing boundary and validation tests. |
-| `test/server.test.mjs` | Server tests against a fake Supabase `request` function. |
+| `test/pricing.test.mjs` | Pricing boundaries, rate history selection, error codes. |
+| `test/auth.test.mjs` | TOTP RFC 6238 vectors, drift and replay, recovery codes, language dictionaries and error-code coverage, logger. |
+| `test/server.test.mjs` | Server and SQLite flows: first-run setup, enrollment limits, recovery, legacy manager upgrade, rooms and occupancy, silent audit and flags, price adjustment, rate history, hotel settings, reports, sessions, employees, support file, server errors, v2 → v3 upgrade with backup, append-only triggers. |
 | `test/architecture-docs.test.mjs` | Fails when a source file is missing from this table or a documented path does not exist. |
-| `package.json` | `npm start` / `npm test` scripts; Node >= 22.9; no dependencies. |
-| `.env.example` | Template for `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (copied to the git-ignored `.env`). |
+| `package.json` | `npm start`, `npm run staff`, `npm test`, `npm run build:exe`; Node >= 22.13 to run (26.9+ to build the `.exe`); MIT license; no dependencies. |
+| `.env.example` | Template for `PORT` and `DATABASE_PATH` (copied to the git-ignored `.env`). |
+| `LICENSE` | MIT license. |
+
+## Where data lives
+
+| Run mode | Database | Logs |
+| --- | --- | --- |
+| `.exe` | `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db` (outside the `.exe`, so replacing the `.exe` keeps all data). On first start, a `data\hourly.db` found next to the `.exe` is copied there. | `logs\` next to the database |
+| `npm start` | `data/hourly.db` in the repository (git-ignored) | `data/logs/` |
+| Either | `DATABASE_PATH` overrides the database path. | |
+
+Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3-<time>.db` next to it with `vacuum into`. A database from a newer app version is refused (`DB_NEWER`) and left unchanged.
 
 ## Browser
 
-- `index.html` loads `app.mjs` as a module; no inline script (CSP blocks it).
-- Staff type a room; `roomTypeFor()` pre-selects **double** for rooms `302`/`402`, otherwise **single**, and the selection can be overridden.
-- "Check in now" / "Check out now" fill the current Vietnam time (UTC+7). `toUtc()` sends UTC ISO strings; `toLocal()` converts back for editing.
-- Every input change re-runs `priceStay()` for the preview. A blank checkout means an open stay (no total).
-- After sign-in, the access token lives only in a JavaScript variable for that tab. A 401 clears it and returns to the signed-out state.
-- Saved stays list: all open stays plus the 50 most recent checkouts. "Edit" loads a stay into the form; saving sends `PATCH`.
+- `index.html` loads `app.mjs` as a module; no inline script or style (the CSP blocks them). New `public/` files must be added to the server's `assets` map.
+- **Language:** `pickLanguage()` uses the saved choice (`localStorage` key `lang`, the only thing stored in the browser), then the browser language, then Vietnamese. The header button switches language; every `data-i18n` element and the dynamic lists are re-rendered. Server errors arrive as `{ error, code, params }` and are shown with `translate(lang, 'error.' + code, params)`.
+- **First run** (`GET /api/staff` → `setup: true`): name + PIN twice → QR code and key for the authenticator → 6-digit code → recovery code shown once with a "written down" checkbox → **Finish** creates the account and signs in.
+- **Sign-in:** staff pick their name and enter their PIN. When the manager's name is selected, the authenticator code field and **Forgot the manager PIN or lost the phone?** appear. Recovery asks for the manager name and recovery code, then repeats enrollment with a new PIN.
+- **PIN change:** a session flagged `must_change_pin` (legacy 4–8 digit employee PIN) shows only the new-PIN form.
+- The session token lives only in a JavaScript variable. The server-provided expiry, a session 401, or **Sign out** clears the workspace.
+- **Rooms:** tiles for active rooms (and inactive rooms with an open stay), green when vacant and red when occupied with check-in time and who checked in. A vacant tile opens a new stay with check-in = now; an occupied tile opens that stay with checkout = now (saved only on **Save stay**).
+- **Stays:** room chosen from the room list (no typing), read-only room type, times in Vietnam time (`toUtc()` / `toLocal()`), incidentals, notes, optional **Adjust price** (agreed total + reason). The preview uses `rateAt()` + `priceStay()`. The saved list shows all stays. The manager also sees **Edit history** with risk reasons.
+- **Flagged changes** (manager): list of unreviewed flagged stay events and all manager actions, high-risk ones highlighted, with **Mark reviewed** (optional note) and **Open stay**. The tab badge shows the unreviewed count.
+- **Rates**, **Room list**, **Employees**, **Hotel** (manager): edit forms; each save appears in Flagged changes.
+- **Report:** **From** / **To** (Vietnam time, **Today** default) → CSV in the current language. **Support** (manager): downloads the support file.
+- Uncaught browser errors are posted to `/api/client-error` and shown with the returned error ID.
 
 ## Local server
 
-`buildServer({ url, key, request })` returns an `http.Server`; `request` defaults to `fetch` and is injected in tests. It listens on `127.0.0.1` only (`PORT`, default 3000).
+`buildServer({ store, clock, logger, version, dataPath })` returns an `http.Server`; `store` comes from `openDatabase()`, `clock` (default `Date.now`) and `logger` are injected in tests. `main.mjs` listens on `127.0.0.1` only.
 
 | Method & path | Behavior |
 | --- | --- |
-| `GET /`, `/style.css`, `/app.mjs`, `/pricing.mjs` | Serve files from the fixed `assets` map in `public/`. |
-| `POST /api/sign-in` | Email/password → Supabase `/auth/v1/token?grant_type=password`; returns `{ token }`. |
-| `GET /api/stays` | Two queries: open stays (`time_out is null`) and the 50 latest closed stays. |
-| `POST /api/stays` | Validate, then insert editable fields; returns the row with computed prices. |
-| `PATCH /api/stays/:uuid` | Validate, then update editable fields of that row. |
+| `GET /`, `/style.css`, `/app.mjs`, `/pricing.mjs`, `/i18n.mjs` | Serve files from the fixed `assets` map in `public/`. |
+| `GET /api/about` | `{ app: 'hourly-price-calculation', version }`; lets a second launch recognise the running app. |
+| `GET /api/staff` | `{ names, manager, setup, hotel }`: active staff names, the manager's name, whether first-run setup is needed, hotel name/address. |
+| `POST /api/setup/start` | Only while no manager exists. `{ name, pin }` (6 digits) → `{ token, secret, uri, qr, need_pin }`. Nothing is saved yet. |
+| `POST /api/recover/start` | `{ name, recovery_code }` for the manager → enrollment as above with `need_pin: true`. Wrong codes count toward the name's lockout. |
+| `POST /api/enroll/verify` | `{ token, code, pin? }` → `{ recovery_code }` once the authenticator code is right. Five wrong codes cancel the enrollment. |
+| `POST /api/enroll/finish` | `{ token }` → saves the manager (setup) or the new PIN, authenticator and recovery code (recovery, upgrade), records `manager_created` / `manager_recovered` / `authenticator_set`, returns a session. An upgrade or recovery is refused (`SETUP_EXPIRED`) if the manager's account changed since it started, and finishing one cancels the manager's other pending enrollments. |
+| `POST /api/sign-in` | `{ name, pin, code }` → `{ token, name, admin, expiresAt, must_change_pin }`. The manager also needs a current authenticator code that was not used before. Every failure returns the same `WRONG_CREDENTIALS`. Five failures lock the name for 5 minutes. A manager without an authenticator gets `{ enroll }` instead. One session at a time: 10 hours for employees, 5 minutes for the manager. |
+| `POST /api/sign-out` | Ends the session (204). |
+| `POST /api/pin` | Employee sets a new 6-digit PIN (required after sign-in with a legacy PIN); returns a new session. The manager changes the PIN only through recovery. |
+| `GET/POST /api/employees` | Manager only. List; `{ action: add/pin/enable/disable, name, pin }`. |
+| `GET /api/rooms`, `POST /api/rooms` | List rooms with any open stay (all staff). Manager: `{ action: 'add', number, room_type }` or `{ action: 'update', number, room_type, active }`. |
+| `GET /api/rates`, `POST /api/rates` | `{ rates, current }` (all staff, for the preview). Manager: `{ room_type, one_hour, first_hour, additional_hour, reason }` adds a rate effective now. |
+| `POST /api/hotel` | Manager: `{ name, address }`. |
+| `GET /api/flags?all=1` | Manager: `{ items, unreviewed }` — flagged stay events and all admin events, unreviewed only unless `all=1`. |
+| `POST /api/flags/review` | Manager: `{ kind: 'stay' / 'admin', id, note }`. |
+| `GET /api/stays` | Open stays, then completed stays, with `created_by` / `updated_by` names. |
+| `POST /api/stays`, `PATCH /api/stays/:uuid` | Validate with `validateStay()`, then create or update in the store (prices, room type and rate are computed there). |
+| `GET /api/stays/:uuid/history` | Manager only: the stay's events with `flagged`, `risk`, `reasons`, review. |
+| `GET /api/report?from=&to=&lang=` | CSV (UTF-8 with byte-order mark) of stays checked out in `[from, to)` with hotel name/address, translated headers and totals; at most 366 days. |
+| `GET /api/support` | Manager only: plain-text support file (versions, Windows, hotel, data path, schema, record counts, last 300 log lines). Never PINs, codes, secrets or stay details. |
+| `POST /api/client-error` | No session; at most 20 per minute; logs a browser error and returns its ID. |
 
-Every request: `Host`/`Origin` must equal the server's own address; responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and a same-origin CSP. Bodies must be JSON, at most 8 KB. `validateStay()` checks room (1–30 chars), notes (≤ 500), exact UTC ISO timestamps, and calls `priceStay()` for room type, surcharge, and time order. Supabase calls time out after 10 s, refuse redirects, and map failures to generic messages.
+Every request: `Host`/`Origin` must equal the server's own address; responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and a same-origin CSP. Bodies must be JSON, at most 8 KB. Errors are `AppError`s with a stable `code`; `statusFor` maps them to HTTP statuses (400 by default). Any other exception is logged with an error ID and returned as `SERVER_ERROR` (500) with that ID. Pending enrollments live in memory for 15 minutes (at most 20). Report cells that start with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'`.
 
 ## Database
 
-`public.hourly_stays`:
+`db.mjs` upgrades SQLite transactionally (schema version 3). Foreign keys, recursive triggers and secure deletion are on, trusted schema is off, and files use WAL. Times are UTC ISO text.
 
-| Column | Source |
+| Table | Purpose and rules |
 | --- | --- |
-| `id`, `created_at` | Defaults. |
-| `user_id` | `auth.uid()` default; owner of the row. |
-| `room`, `room_type`, `time_in`, `time_out`, `surcharge`, `notes` | Editable by the client. |
-| `billed_hours`, `room_price`, `total_price` | Generated columns from `hourly_billable_hours()` / `hourly_room_price()`. Null while the stay is open. |
-| `time_in_edited_at`, `time_out_edited_at` | Set by trigger `hourly_record_time_edits` when a saved check-in changes, or an already-set checkout changes (replaces sheet columns Y/Z). |
+| `staff` | `name` (unique, case-insensitive), `pin_hash` (scrypt), `active`, `admin` (one manager), `revision` (bumped by PIN, status and security changes; checked on every request), `totp_secret`, `totp_step` (last accepted step, blocks replays), `recovery_hash` (scrypt). Identity changes and deletes are blocked by triggers. |
+| `rooms` | `number` (unique, fixed), `room_type`, `active`. No deletes; mark rooms not in use instead. Upgrade seeds it from rooms used by saved stays. |
+| `rates` | Append-only rate history: `room_type`, `one_hour`, `first_hour`, `additional_hour`, `effective_from`, `created_by`, `reason`. Seeded with `defaultRates` effective 1970-01-01. |
+| `settings` | `hotel_name`, `hotel_address`. |
+| `stays` | Editable: `room`, `time_in`, `time_out`, `surcharge`, `notes`, `adjusted_total`, `adjustment_reason`. Computed by the store: `room_type` (from the room; kept if the room is unchanged), `rate_id`, `billed_hours`, `room_price`, `total_price` (= `adjusted_total` when set). `created_by/at`, `updated_by/at`. No deletes. |
+| `stay_events` | Append-only: `action` (`created` / `updated`), `changes` JSON `{ field: { from, to } }`, `staff_id`, `at`, `source`, `flagged`, `risk` (`normal` / `high`), `reasons` JSON. |
+| `admin_events` | Append-only manager and account actions: `action`, `subject`, `changes`, `risk`, `reasons`, `source`. |
+| `reviews` | One per flagged event: `kind`, `event_id`, `staff_id`, `note`, `at`. Cannot be changed or deleted. |
 
-Access: RLS on; `anon` has nothing; `authenticated` can select and insert/update only the editable columns, and only rows where `user_id = auth.uid()`. Each staff account sees only its own stays.
+**Flagging:** creating a stay is flagged only with a price adjustment. Checking out an open stay (only the checkout and computed prices change) is routine and not flagged. Every other edit is flagged; it is high risk when it has a reason: `price_adjusted`, `total_decreased`, `checkout_earlier`, `checkin_later`, `cheaper_room`, `reopened`, `after_review`, `late_edit` (more than 24 hours after checkout). Every `admin_events` row is flagged; `rate_changed`, `manager_recovered` and changing a room from double to single are high risk. Events from before version 3 are not flagged.
 
 ## Trust boundaries
 
-1. **Browser → local server:** untrusted input; validated by `validateStay()`. Host/Origin checks block other websites from driving the local API.
-2. **Local server → Supabase:** uses only the publishable key plus the user's JWT, so Postgres RLS and column grants are the real authorization. No service-role key exists in this app.
-3. **Database:** authoritative for prices and audit timestamps; clients cannot write them.
+1. **Browser → local server:** untrusted input; validated by `validateStay()` and the store. Host/Origin checks block other websites from driving the local API. Hidden tabs are a UI convenience; the server checks the session, role, expiry and revision on every request and computes room type and prices itself.
+2. **Staff sign-in:** PINs identify who is working for the audit log. The manager's account also needs the authenticator code, so knowing the manager PIN alone is not enough. Lockout limits guessing. Recovery codes are shown once and stored only as hashes.
+3. **First run:** whoever completes setup first becomes the manager (accepted by the hotel). After that, setup is closed.
+4. **Database file:** app authorization cannot stop direct file edits by someone with access to the Windows account. Restrict the data folder as described in `README.md`. The server trusts the PC clock (also used for authenticator codes).
+5. **Logs and support file:** contain error messages and counts only; they are written locally and sent only when the manager chooses to.
 
 ## Mapping from the Google Sheet
 
 | Sheet | App |
 | --- | --- |
-| `BangGia` (price tab) | Constants in `pricing.mjs` and the SQL pricing functions. |
-| `PhongDon` / `PhongDoi` timesheet rows | Rows in `hourly_stays` with `room_type` `single` / `double`. |
-| Columns A (room), B/C (check boxes), D/E (times) | `room`, "Check in/out now" buttons, `time_in`/`time_out`. |
+| `BangGia` (price tab) | `rates` table, edited on the **Rates** tab; starting values in `defaultRates`. |
+| `PhongDon` / `PhongDoi` timesheet rows | Rows in `stays`; room type comes from the `rooms` table. |
+| Columns A (room), B/C (check boxes), D/E (times) | Room list selection / room tiles, **Now** buttons, `time_in`/`time_out`. |
 | F (hours), G (room price), I (drinks/surcharge), J (total), K (notes) | `billed_hours`, `room_price`, `surcharge`, `total_price`, `notes`. |
-| Y/Z (edit checks) | `time_in_edited_at` / `time_out_edited_at`. |
+| Y/Z (edit checks) | `stay_events` and **Flagged changes**. |
 | `onOpen.gs` validation and formats | HTML input types/limits, server validation, VND/date formatting in `app.mjs`. |

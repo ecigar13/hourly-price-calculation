@@ -4,20 +4,23 @@
 
 ## What this repo is
 
-A local web app for a Windows PC that replaces the "Da Lan 1" Google Sheets room timesheet. Staff enter a room, check-in and checkout times, and drinks/surcharges; the app calculates the hourly room price and saves stays to Supabase. No build step and no runtime npm dependencies — plain Node.js (>= 22.9) and browser ES modules.
+An open-source (MIT) offline app for one Windows PC that replaces the "Da Lan 1" Google Sheets room timesheet. Staff sign in with their name and 6-digit PIN (the manager also uses an authenticator code), pick rooms from a room list, record check-in/checkout and drinks/surcharges; the app calculates the hourly room price from the manager's rate history, stores everything in a local SQLite file, records every change silently and flags it for the manager, and exports CSV reports. The UI is Vietnamese and English. The hotel runs a single `HourlyPriceCalculation.exe` (Node.js Single Executable Application). No npm dependencies — plain Node.js (>= 22.13 to run, 26.9+ to build the `.exe`) and browser ES modules.
 
-- Run: `npm.cmd start` → http://127.0.0.1:3000
+- Run: `npm.cmd start` → http://127.0.0.1:3000 (data in `data/hourly.db`). The first start shows the manager setup screen.
 - Test: `npm.cmd test` (Node's built-in `node --test`)
+- Build the `.exe`: `npm.cmd run build:exe` → `dist/HourlyPriceCalculation.exe`; a `v*` tag publishes it through `.github/workflows/release.yml`.
 
 ## Read before changing code
 
 1. `docs/project/hotel-room-rates.md` — authoritative business rules with stable IDs (R* rules, U* unimplemented items, D* differences from the spreadsheet, L* limitations), exact formulas, boundary cases, and decision rules. Terms and identifiers are in `docs/project/glossary.md`; use those canonical English terms in docs, comments, and UI text.
 2. `docs/architecture/overview.md` — components, request/data flow, trust boundaries, and a map of every source file.
 3. The scoped instruction for the area you touch (in `.github/instructions/`, matched by `applyTo`):
-   - Pricing rules (`public/pricing.mjs`, SQL pricing functions) → `pricing.instructions.md`
+   - Pricing rules (`public/pricing.mjs`, pricing in `db.mjs`) → `pricing.instructions.md`
    - Local server/API (`server.mjs`) → `local-server.instructions.md`
-   - Browser UI (`public/`) → `browser-ui.instructions.md`
-   - Database (`supabase/`) → `supabase.instructions.md`
+   - Browser UI and languages (`public/`) → `browser-ui.instructions.md`
+   - Database, audit log, and staff (`db.mjs`, `staff.mjs`) → `database.instructions.md`
+   - Sign-in security, authenticator, QR and logs (`auth.mjs`, `qr.mjs`, `log.mjs`) → `security.instructions.md`
+   - Startup, `.exe` packaging and releases (`main.mjs`, `scripts/build-exe.mjs`, the release workflow) → `packaging.instructions.md`
 4. `docs/architecture/pricing.architecture.md` whenever a price, rounding rule, room type, or time zone is involved.
 
 ## Record and explain every change (required)
@@ -36,5 +39,6 @@ Every change to this repository must leave the architecture documentation accura
 
 - Instructions for AI agents live under `.github/instructions/` (see `copilot.instructions.md` there).
 - Keep the app dependency-free unless a dependency is clearly justified; record that decision in the change log.
-- User-facing text is English; amounts are whole VND; times are entered in Vietnam time (UTC+7).
-- Never commit `.env`, Supabase secret/service-role keys, or user tokens.
+- Code, identifiers, logs and docs are English. Every user-facing string goes in both dictionaries of `public/i18n.mjs`; errors are `AppError` codes. Amounts are whole VND; times are entered in Vietnam time (UTC+7).
+- Business rules and permissions are enforced on the server, never only in the UI (future AI clients will use the same API).
+- Never commit `.env`, the `data/` folder (the live database), `dist/`, staff PINs, authenticator secrets or recovery codes.
