@@ -11,7 +11,7 @@ A local web app for a Windows PC that replaces the "Da Lan 1" Google Sheets room
 
 ## Read before changing code
 
-1. `docs/project/hotel-room-rates.md` — the business: rate card, how a stay is charged, front-desk workflow, open questions. Terms are defined in `docs/project/glossary.md`; use these English hotel terms in docs and UI text.
+1. `docs/project/hotel-room-rates.md` — authoritative business rules with stable IDs (R* rules, U* unimplemented items, D* differences from the spreadsheet, L* limitations), exact formulas, boundary cases, and decision rules. Terms and identifiers are in `docs/project/glossary.md`; use those canonical English terms in docs, comments, and UI text.
 2. `docs/architecture/overview.md` — components, request/data flow, trust boundaries, and a map of every source file.
 3. The scoped instruction for the area you touch (in `.github/instructions/`, matched by `applyTo`):
    - Pricing rules (`public/pricing.mjs`, SQL pricing functions) → `pricing.instructions.md`

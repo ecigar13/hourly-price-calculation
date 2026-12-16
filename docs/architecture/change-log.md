@@ -4,8 +4,8 @@ Newest first. Every change to the repository adds an entry (format in `architect
 
 ## 2026-12-15 — Project docs for hotel room rates
 
-- **What:** Added `docs/project/hotel-room-rates.md` (rate card, charging rules, worked examples, front-desk workflow, open questions) and `docs/project/glossary.md` (standard hotel terms mapped to app fields).
-- **Why:** Explain the business behind the app in English hotel-industry terms, for staff, owners, and AI agents.
+- **What:** Added `docs/project/hotel-room-rates.md` (AI-oriented domain reference: source-of-truth order, constants with code identifiers, rules R1–R9 with exact formulas and a step-by-step billed-hours procedure, boundary cases, error messages, stay lifecycle, unimplemented items U1–U4, spreadsheet differences D1–D4, limitations L1–L4, decision rules) and `docs/project/glossary.md` (canonical terms → identifiers → UI labels → synonyms).
+- **Why:** Give AI agents an unambiguous, English-only business reference. Two fresh agents answered pricing and change-impact questions from these docs alone; their mistakes (a missed extra billed hour, an incomplete file list) were fixed by adding the R2 procedure, a worked example crossing midnight, and explicit file lists.
 - **Architecture impact:** None; documentation only. The sync contract and pricing instruction now require these docs to be updated when rates or business rules change.
 - **Docs updated:** the two new files, `architecture-sync.architecture.md`, `.github/copilot-instructions.md`, `.github/instructions/pricing.instructions.md`, `README.md`, this log.
 

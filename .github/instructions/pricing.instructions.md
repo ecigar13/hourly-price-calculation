@@ -21,6 +21,6 @@ When you change a rate, the grace minutes, the rounding rule, or the room types:
 1. Change both implementations in the same commit.
 2. Update the cases in `test/pricing.test.mjs`, including the exact grace-minute boundary.
 3. For an existing database, add a migration under `supabase/` instead of editing history only, and decide (and document) whether stored totals are recalculated.
-4. Update the rate table in `README.md`, `docs/architecture/pricing.architecture.md`, and the rate card and worked examples in `docs/project/hotel-room-rates.md` (regenerate them from `priceStay()`), and add a change-log entry.
+4. Update the rate table in `README.md`, `docs/architecture/pricing.architecture.md`, the rate constants and boundary tables in `docs/project/hotel-room-rates.md` (regenerate them from `priceStay()`), and `docs/project/glossary.md`. For a grace-period change, also update the hint text in `public/index.html`. Search the repo for the old value to catch every copy, and add a change-log entry.
 
 Do not round amounts; prices and surcharges are whole VND integers.
