@@ -11,13 +11,14 @@ A local web app for a Windows PC that replaces the "Da Lan 1" Google Sheets room
 
 ## Read before changing code
 
-1. `docs/architecture/overview.md` — components, request/data flow, trust boundaries, and a map of every source file.
-2. The scoped instruction for the area you touch (in `.github/instructions/`, matched by `applyTo`):
+1. `docs/project/hotel-room-rates.md` — the business: rate card, how a stay is charged, front-desk workflow, open questions. Terms are defined in `docs/project/glossary.md`; use these English hotel terms in docs and UI text.
+2. `docs/architecture/overview.md` — components, request/data flow, trust boundaries, and a map of every source file.
+3. The scoped instruction for the area you touch (in `.github/instructions/`, matched by `applyTo`):
    - Pricing rules (`public/pricing.mjs`, SQL pricing functions) → `pricing.instructions.md`
    - Local server/API (`server.mjs`) → `local-server.instructions.md`
    - Browser UI (`public/`) → `browser-ui.instructions.md`
    - Database (`supabase/`) → `supabase.instructions.md`
-3. `docs/architecture/pricing.architecture.md` whenever a price, rounding rule, room type, or time zone is involved.
+4. `docs/architecture/pricing.architecture.md` whenever a price, rounding rule, room type, or time zone is involved.
 
 ## Record and explain every change (required)
 

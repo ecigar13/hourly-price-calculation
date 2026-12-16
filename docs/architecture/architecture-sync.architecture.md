@@ -15,7 +15,8 @@ Code and its explanation change together. A change is not complete until `docs/a
 | Route, request/response shape, validation, or security header changed | Update the "Local server" route table and "Trust boundaries" in `overview.md`. |
 | UI flow, fields, or saved-stay behavior changed | Update "Browser" in `overview.md` and usage in `README.md`. |
 | Table, column, grant, policy, trigger, or function changed | Update "Database" in `overview.md`; add a migration once a real database exists. |
-| Rate, grace minutes, rounding, room type, or time zone changed | Change `pricing.mjs` and the SQL functions together; update `pricing.architecture.md`, the README rate table, and pricing tests. |
+| Rate, grace minutes, rounding, room type, or time zone changed | Change `pricing.mjs` and the SQL functions together; update `pricing.architecture.md`, the rate card and worked examples in `docs/project/hotel-room-rates.md`, the README rate table, and pricing tests. |
+| Front-desk workflow or business rule changed (e.g. shared accounts, overnight rates) | Update `docs/project/hotel-room-rates.md` and, for new terms, `docs/project/glossary.md`. |
 | New dependency, runtime, hosting model (e.g. moving from the local PC to a hosted web app) | Update the big-picture diagram and trust boundaries in `overview.md`, and explain the decision in the change-log entry. |
 | New convention for AI agents | Add or edit a file in `.github/instructions/` and point to it from `.github/copilot-instructions.md`. |
 

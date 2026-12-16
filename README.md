@@ -36,6 +36,6 @@ The overnight and weekend notes in `BangGia` do not show complete rates and are 
 
 ## Architecture and AI guidance
 
-[`docs/architecture/overview.md`](docs/architecture/overview.md) explains how the app works, and [`docs/architecture/pricing.architecture.md`](docs/architecture/pricing.architecture.md) explains the pricing rules. AI coding agents start at [`.github/copilot-instructions.md`](.github/copilot-instructions.md) (or `AGENTS.md`). Every change must add an entry to [`docs/architecture/change-log.md`](docs/architecture/change-log.md) explaining what changed and how it affects the architecture.
+[`docs/project/hotel-room-rates.md`](docs/project/hotel-room-rates.md) explains the business: the rate card, how a stay is charged with worked examples, and the front-desk workflow ([glossary](docs/project/glossary.md)). [`docs/architecture/overview.md`](docs/architecture/overview.md) explains how the app works, and [`docs/architecture/pricing.architecture.md`](docs/architecture/pricing.architecture.md) explains the pricing rules. AI coding agents start at [`.github/copilot-instructions.md`](.github/copilot-instructions.md) (or `AGENTS.md`). Every change must add an entry to [`docs/architecture/change-log.md`](docs/architecture/change-log.md) explaining what changed and how it affects the architecture.
 
 Run the Node tests with `npm.cmd test`. If you change rates, update both `public/pricing.mjs` and the database functions in `supabase/schema.sql`; an existing database needs a migration that also decides whether to recalculate stored totals.
