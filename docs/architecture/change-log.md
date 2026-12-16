@@ -2,6 +2,13 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-16 — Fix the first CI run
+
+- **What:** The overview no longer backticks the generated SEA config path, and the workflow uses `actions/checkout@v5` and `actions/setup-node@v5`.
+- **Why:** On a clean checkout the git-ignored dist folder does not exist, so the docs path test failed in GitHub Actions; the v4 actions run on the deprecated Node.js 20.
+- **Architecture impact:** None; documentation wording and CI action versions only.
+- **Docs updated:** `overview.md`, this log.
+
 ## 2026-12-16 — Version 2.0: manager security, room list, rate history, silent audit, two languages, Windows .exe
 
 - **What:** Rebuilt the app around the agreed design:
