@@ -1,0 +1,43 @@
+:root {
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #152c29;
+  background: #f0f5f3;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 66rem; margin: auto; padding: 2rem 1rem; }
+h1, h2, p { margin: 0 0 0.65rem; }
+h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.2; }
+h2 { font-size: 1.25rem; }
+header { margin-bottom: 1.5rem; }
+.eyebrow { font-size: 0.8rem; letter-spacing: 0.14em; font-weight: 700; color: #13664f; }
+.columns, .row { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.columns { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+.details { display: grid; gap: 1rem; }
+section { background: white; border: 1px solid #ccded7; border-radius: 0.75rem; padding: 1.25rem; }
+#saved-section { margin-top: 1rem; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+label { display: block; margin: 0 0 0.7rem; font-weight: 600; }
+.row { margin-bottom: 0.7rem; }
+input, select, textarea, button { font: inherit; }
+input, select, textarea { display: block; width: 100%; min-width: 0; margin-top: 0.25rem; padding: 0.45rem; border: 1px solid #718e83; border-radius: 0.3rem; color: inherit; background: white; }
+textarea { resize: vertical; }
+button { cursor: pointer; color: white; background: #13664f; border: 1px solid #13664f; border-radius: 0.3rem; padding: 0.4rem 0.75rem; }
+button.secondary { color: #134d3f; background: #edf6f2; border-color: #8eaea1; }
+button:disabled { cursor: default; opacity: 0.55; }
+:focus-visible { outline: 3px solid #347bd1; outline-offset: 2px; }
+.actions, dl div, li { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; align-items: baseline; }
+dl { margin: 0.75rem 0; }
+dl div, li { padding: 0.4rem 0; border-bottom: 1px solid #ccded7; }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+.total { font-weight: 700; }
+.hint { color: #3f5b53; font-size: 0.9rem; }
+ul { list-style: none; margin: 0; padding: 0; }
+[role="status"] { margin-top: 0.65rem; }
+[role="status"]:empty { margin: 0; }
+@media (max-width: 48rem) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 32rem) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+}

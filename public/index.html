@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hourly Price Calculation</title>
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">ROOM TIMESHEET</p>
+        <h1>Hourly Price Calculation</h1>
+        <p>Enter times in Vietnam time (UTC+7). You can preview a price without signing in.</p>
+      </header>
+      <div class="columns">
+        <section aria-labelledby="stay-title">
+          <h2 id="stay-title">New stay</h2>
+          <form id="stay-form" method="post">
+            <fieldset id="stay-fields">
+              <div class="row">
+                <label>Room number or name <input id="room" maxlength="30" required></label>
+                <label>Room type <select id="room-type">
+                  <option value="single">Single room</option>
+                  <option value="double">Double room</option>
+                </select></label>
+              </div>
+              <div class="row">
+                <div>
+                  <label>Check-in <input id="time-in" type="datetime-local" step="1" required></label>
+                  <button type="button" id="check-in-now" class="secondary">Check in now</button>
+                </div>
+                <div>
+                  <label>Checkout <input id="time-out" type="datetime-local" step="1"></label>
+                  <button type="button" id="check-out-now" class="secondary">Check out now</button>
+                </div>
+              </div>
+              <label>Drinks / surcharges (VND) <input id="surcharge" type="number" min="0" max="2147483647" step="1" placeholder="0"></label>
+              <label>Notes <textarea id="notes" maxlength="500" rows="2"></textarea></label>
+              <div class="actions">
+                <button id="save" type="submit" disabled>Save stay</button>
+                <button id="new-stay" type="button" class="secondary">Clear form</button>
+              </div>
+            </fieldset>
+          </form>
+          <p id="save-status" role="status"></p>
+        </section>
+        <div class="details">
+          <section aria-labelledby="price-title">
+            <h2 id="price-title">Price preview</h2>
+            <dl aria-live="polite">
+              <div><dt>Billed hours</dt><dd id="hours">&mdash;</dd></div>
+              <div><dt>Room charge</dt><dd id="room-price">&mdash;</dd></div>
+              <div class="total"><dt>Total (incl. surcharges)</dt><dd id="total">&mdash;</dd></div>
+            </dl>
+            <p id="price-status" role="status">Enter check-in and checkout to calculate a price.</p>
+            <p class="hint">Up to 14 extra minutes do not add an hour. Hourly rates apply even if the stay crosses midnight.</p>
+          </section>
+          <section aria-labelledby="account-title">
+            <h2 id="account-title">Save to Supabase</h2>
+            <form id="sign-in-form" method="post">
+              <label>Email <input id="email" type="email" autocomplete="username" required></label>
+              <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+              <button type="submit" id="sign-in">Sign in</button>
+            </form>
+            <button type="button" id="sign-out" class="secondary" hidden>Sign out</button>
+            <p id="account-status" role="status">Sign in to save and reopen stays.</p>
+          </section>
+        </div>
+      </div>
+      <section id="saved-section" aria-labelledby="saved-title" hidden>
+        <div class="actions">
+          <h2 id="saved-title">Saved stays</h2>
+          <button id="refresh" type="button" class="secondary">Refresh</button>
+        </div>
+        <p class="hint">Open stays and the 50 most recent checkouts.</p>
+        <p id="history-status" role="status"></p>
+        <ul id="stays"></ul>
+      </section>
+    </main>
+  </body>
+</html>
