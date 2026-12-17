@@ -18,4 +18,6 @@ Read "Where data lives" in `docs/architecture/overview.md` first.
 - The release workflow tests on Windows and publishes the `.exe` only for `v*` tags. Add code signing there (SignPath Foundation for this open-source project) without committing secrets.
 - `dist/` is git-ignored; never commit built executables.
 
-When you change startup, data location or the release process, update `README.md` (install section), `overview.md`, and add a change-log entry.
+## Docs to update
+
+When you change startup, data location or the release process, update the install section and "Where the data is stored" in `README.md`, "Where data lives" and the source file map in `overview.md`, and add a change-log entry.

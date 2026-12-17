@@ -10,6 +10,15 @@ An open-source (MIT) offline app for one Windows PC that replaces the "Da Lan 1"
 - Test: `npm.cmd test` (Node's built-in `node --test`)
 - Build the `.exe`: `npm.cmd run build:exe` → `dist/HourlyPriceCalculation.exe`; a `v*` tag publishes it through `.github/workflows/release.yml`.
 
+## Catch up quickly (new session)
+
+Understand the repository from the docs first; read code only for the files you will change.
+
+1. This file gives the whole picture.
+2. The top 3–5 entries of `docs/architecture/change-log.md` (newest first) say what changed recently and why. The Copilot CLI hook in `.github/hooks/architecture-docs.json` also lists their titles at the start of a session.
+3. In `docs/architecture/overview.md`, open only the section you need: **Source file map** (which file does what), **Local server** (routes), **Database** (tables and audit), **Where data lives**, **Trust boundaries**.
+4. Business rules by ID in `docs/project/hotel-room-rates.md`; the scoped instruction for the area you touch (below).
+
 ## Read before changing code
 
 1. `docs/project/hotel-room-rates.md` — authoritative business rules with stable IDs (R* rules, U* unimplemented items, D* differences from the spreadsheet, L* limitations), exact formulas, boundary cases, and decision rules. Terms and identifiers are in `docs/project/glossary.md`; use those canonical English terms in docs, comments, and UI text.
@@ -21,6 +30,7 @@ An open-source (MIT) offline app for one Windows PC that replaces the "Da Lan 1"
    - Database, audit log, and staff (`db.mjs`, `staff.mjs`) → `database.instructions.md`
    - Sign-in security, authenticator, QR and logs (`auth.mjs`, `qr.mjs`, `log.mjs`) → `security.instructions.md`
    - Startup, `.exe` packaging and releases (`main.mjs`, `scripts/build-exe.mjs`, the release workflow) → `packaging.instructions.md`
+   - Docs checks, hooks and AI instructions (`scripts/check-docs.mjs`, `.githooks/`, `.github/hooks/`, `docs/architecture/`) → `docs-sync.instructions.md`
 4. `docs/architecture/pricing.architecture.md` whenever a price, rounding rule, room type, or time zone is involved.
 
 ## Record and explain every change (required)
@@ -33,7 +43,7 @@ Every change to this repository must leave the architecture documentation accura
 - Update or add the scoped instruction (and its `applyTo`) when a new area or file appears.
 - In your final reply to the user, briefly explain the architectural effect of the change and list the docs you updated.
 
-`test/architecture-docs.test.mjs` fails if a source file is not described in `overview.md` or a documented path does not exist, so run `npm.cmd test` before finishing.
+`test/architecture-docs.test.mjs` fails if a source file is not described in `overview.md` or a documented path does not exist, so run `npm.cmd test` before finishing. The git pre-commit hook and CI run `scripts/check-docs.mjs`, which rejects a change without a new change-log entry, or with added/removed/renamed files but no `overview.md` update.
 
 ## Conventions
 

@@ -37,6 +37,19 @@ Add new entries at the top of `change-log.md`:
 
 ## Enforcement
 
-- `test/architecture-docs.test.mjs` (run by `npm.cmd test`) fails when a source file is missing from the `overview.md` file map, when a path referenced in the docs does not exist, or when the change log has no entries.
+The obligations above are checked automatically at five points, so a change made by a person or an AI cannot silently skip the docs:
+
+| When | Mechanism | Effect |
+| --- | --- | --- |
+| An AI opens or edits a file | Scoped instructions in `.github/instructions/` (matched by `applyTo`) | The instruction for that area is loaded and its "Docs to update" section names the exact docs and sections to change. `test/architecture-docs.test.mjs` fails if any source file is not covered by an `applyTo`, so the trigger exists for all code. |
+| While an AI works (Copilot CLI) | `.github/hooks/architecture-docs.json` runs `scripts/check-docs.mjs` | On the first prompt of a session the AI receives the newest change-log titles, so it catches up without reading code or git history. After it edits files or runs a command, it is reminded once of any missing change-log entry or file-map update. Repository hooks run only after the folder is trusted in Copilot CLI. |
+| `git commit` | `.githooks/pre-commit` runs `check-docs.mjs --staged` | Blocks the commit when there is no new dated change-log entry, or when a non-doc file was added, removed or renamed without updating `overview.md`. Enabled by `npm install` (or `git config core.hooksPath .githooks`). Bypassing it with `--no-verify` is still caught by CI. |
+| Push to `main` and pull requests | `release.yml` runs `check-docs.mjs --range` over the pushed or proposed commits | The same rules, for everyone, including commits made on github.com or without the hook. |
+| `npm test` | `test/architecture-docs.test.mjs` | Fails when a source file is missing from the `overview.md` file map or from every `applyTo`, when a path referenced in the docs does not exist, or when the change log has no entries. |
+
+The checks cannot judge whether an entry is accurate, so in addition:
+
 - The pull request template asks the author (human or AI) to confirm the change-log entry and doc updates.
 - The coding agent's final reply must briefly explain the architectural effect and list the docs it updated.
+
+A change to the change log alone (for example a typo fix) needs no new entry.

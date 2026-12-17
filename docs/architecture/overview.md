@@ -47,7 +47,10 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 | `log.mjs` | `createLogger()`: JSON-lines log files per day, 14 days kept, error IDs (`E-YYYYMMDD-XXXXXX`), recent lines for the support file. Never given PINs, codes, tokens or request bodies. |
 | `staff.mjs` | Optional terminal tool `npm.cmd run staff -- init "<name>"` that creates the manager without the first-run screen; the manager then adds an authenticator at first sign-in. |
 | `scripts/build-exe.mjs` | `npm run build:exe`: writes a SEA config into the git-ignored dist folder and runs `node --build-sea` to produce `dist/HourlyPriceCalculation.exe` with every module and `public/` file in its virtual file system. |
-| `.github/workflows/release.yml` | Runs `npm test` on Windows for pushes and pull requests; on a `v*` tag builds the `.exe` and attaches it to a GitHub release (code signing step to be added). |
+| `.github/workflows/release.yml` | Runs `npm test` on Windows for pushes and pull requests, then `scripts/check-docs.mjs --range` over the pushed or proposed commits; on a `v*` tag builds the `.exe` and attaches it to a GitHub release (code signing step to be added). |
+| `scripts/check-docs.mjs` | Architecture-docs check (see `architecture-sync.architecture.md`): fails when a change has no new `change-log.md` entry, or adds/removes/renames a non-doc file without updating this overview. Modes: `--staged` (git hook), `--range BASE HEAD` (CI), `--hook-prompt` / `--hook-tool` (Copilot CLI hooks, never fail). |
+| `.githooks/pre-commit` | Git pre-commit hook that runs `scripts/check-docs.mjs --staged`; enabled by `npm install` (`prepare` sets `core.hooksPath`). |
+| `.github/hooks/architecture-docs.json` | Copilot CLI repository hooks: on a prompt, gives the AI the newest change-log titles once per session (fast catch-up); after an edit or shell command, reminds it once of missing doc updates. |
 | `public/index.html` | Single-page UI: setup, authenticator enrollment, sign-in, recovery, PIN change, and the signed-in workspace with tabs (Rooms, Stays, Report; manager: Flagged changes, Rates, Room list, Employees, Hotel, Support). All text comes from `data-i18n` keys. |
 | `public/app.mjs` | UI behavior: language choice, view switching, enrollment (QR as SVG), session expiry, room status tiles, stay form with preview and price adjustment, edit history, flagged-change review, rates, room list, employees, hotel, report and support downloads, browser error reporting. |
 | `public/i18n.mjs` | Vietnamese and English dictionaries, `translate()`, `pickLanguage()`, `localeFor()`, and `AppError` (stable error code + English message) shared by browser and server. |
@@ -56,8 +59,8 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 | `test/pricing.test.mjs` | Pricing boundaries, rate history selection, error codes. |
 | `test/auth.test.mjs` | TOTP RFC 6238 vectors, drift and replay, recovery codes, language dictionaries and error-code coverage, logger. |
 | `test/server.test.mjs` | Server and SQLite flows: first-run setup, enrollment limits, recovery, legacy manager upgrade, rooms and occupancy, silent audit and flags, price adjustment, rate history, hotel settings, reports, sessions, employees, support file, server errors, v2 → v3 upgrade with backup, append-only triggers. |
-| `test/architecture-docs.test.mjs` | Fails when a source file is missing from this table or a documented path does not exist. |
-| `package.json` | `npm start`, `npm run staff`, `npm test`, `npm run build:exe`; Node >= 22.13 to run (26.9+ to build the `.exe`); MIT license; no dependencies. |
+| `test/architecture-docs.test.mjs` | Fails when a source file is missing from this table or a documented path does not exist; tests the `scripts/check-docs.mjs` rules. |
+| `package.json` | `npm start`, `npm run staff`, `npm test`, `npm run build:exe`, `npm run check:docs`; `prepare` enables `.githooks`; Node >= 22.13 to run (26.9+ to build the `.exe`); MIT license; no dependencies. |
 | `.env.example` | Template for `PORT` and `DATABASE_PATH` (copied to the git-ignored `.env`). |
 | `LICENSE` | MIT license. |
 

@@ -25,4 +25,8 @@ Read the "Local server" and "Trust boundaries" sections of `docs/architecture/ov
 
 ## When you change routes or data shape
 
-Update the route table and request flow in `docs/architecture/overview.md`, cover the behavior in `test/server.test.mjs` (it uses an in-memory store from `openDatabase(':memory:')` and an injected clock; remember one session at a time when a test signs in several people), and add a change-log entry.
+Cover the behavior in `test/server.test.mjs` (it uses an in-memory store from `openDatabase(':memory:')` and an injected clock; remember one session at a time when a test signs in several people).
+
+## Docs to update
+
+Update the "Local server" route table and "Trust boundaries" in `docs/architecture/overview.md`, and add a change-log entry.

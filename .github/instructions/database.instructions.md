@@ -22,4 +22,8 @@ Read the "Database" section of `docs/architecture/overview.md` first. Pricing is
 
 ## Changing the schema
 
-Schema version 3 lives in `db.mjs`. Add a transactional `user_version` upgrade step in `openDatabase()` for each schema change, keep the backup copy written before upgrading a file database, and preserve data. Refuse databases newer than the code (`DB_NEWER`). Describe changes in `docs/architecture/overview.md`, cover the upgrade in `test/server.test.mjs` with a fixture of the previous version, and add a change-log entry.
+Schema version 3 lives in `db.mjs`. Add a transactional `user_version` upgrade step in `openDatabase()` for each schema change, keep the backup copy written before upgrading a file database, and preserve data. Refuse databases newer than the code (`DB_NEWER`). Cover the upgrade in `test/server.test.mjs` with a fixture of the previous version.
+
+## Docs to update
+
+When tables, columns, triggers, flagging rules or staff rules change, update "Database" (and "Trust boundaries" if access changes) in `docs/architecture/overview.md`, the rules in `docs/project/hotel-room-rates.md`, and add a change-log entry.

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "hooks": {
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "node scripts/check-docs.mjs --hook-prompt",
+        "powershell": "node scripts/check-docs.mjs --hook-prompt",
+        "timeoutSec": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "node scripts/check-docs.mjs --hook-tool",
+        "powershell": "node scripts/check-docs.mjs --hook-tool",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

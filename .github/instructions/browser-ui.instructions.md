@@ -29,4 +29,6 @@ Read the "Browser" section of `docs/architecture/overview.md` first.
 - `applyLanguage()` must re-render every dynamic list when the language changes.
 - Default language: saved choice, then browser language, then Vietnamese (`pickLanguage()`).
 
-When the UI flow changes (new screens, fields, or saved-stay behavior), update `docs/architecture/overview.md` and the usage notes in `README.md`, and add a change-log entry.
+## Docs to update
+
+When the UI flow changes (new screens, fields, or saved-stay behavior), update "Browser" in `docs/architecture/overview.md` and the usage notes in `README.md`, and add a change-log entry.

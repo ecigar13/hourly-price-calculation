@@ -20,4 +20,6 @@ Read R9 and R16 in `docs/project/hotel-room-rates.md` and "Trust boundaries" in 
 - `log.mjs` writes JSON lines locally only. Callers must never pass PINs, codes, secrets, tokens or request bodies. Nothing is sent over the network; the manager downloads the support file and sends it manually.
 - Do not add dependencies for security features without recording the decision in the change log.
 
-When you change sign-in, enrollment or logging behavior, update `overview.md`, `docs/project/hotel-room-rates.md` (R16), `README.md`, the tests, and add a change-log entry.
+## Docs to update
+
+When you change sign-in, enrollment or logging behavior, update "Trust boundaries" and the sign-in routes in `overview.md`, R16 in `docs/project/hotel-room-rates.md`, `README.md`, the tests, and add a change-log entry.

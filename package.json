@@ -9,6 +9,8 @@
     "start": "node --env-file-if-exists=.env main.mjs",
     "staff": "node --env-file-if-exists=.env staff.mjs",
     "test": "node --test",
-    "build:exe": "node scripts/build-exe.mjs"
+    "build:exe": "node scripts/build-exe.mjs",
+    "check:docs": "node scripts/check-docs.mjs --staged",
+    "prepare": "git config core.hooksPath .githooks || exit 0"
   }
 }

@@ -100,6 +100,12 @@ npm.cmd run build:exe  # dist\HourlyPriceCalculation.exe
 
 [`docs/project/hotel-room-rates.md`](docs/project/hotel-room-rates.md) is the domain reference for AI agents: rules, formulas, boundary cases, and open questions ([glossary](docs/project/glossary.md)). [`docs/architecture/overview.md`](docs/architecture/overview.md) explains how the app works, and [`docs/architecture/pricing.architecture.md`](docs/architecture/pricing.architecture.md) explains the pricing rules. AI coding agents start at [`.github/copilot-instructions.md`](.github/copilot-instructions.md) (or `AGENTS.md`). Every change must add an entry to [`docs/architecture/change-log.md`](docs/architecture/change-log.md) explaining what changed and how it affects the architecture.
 
+**Keeping the docs in step with the code** (details in [`docs/architecture/architecture-sync.architecture.md`](docs/architecture/architecture-sync.architecture.md)):
+
+- Each area of the code has a scoped instruction in `.github/instructions/` whose `applyTo` matches its files. When an AI edits a file, the matching instruction is loaded and lists the docs it must update. A test fails if a source file has no scoped instruction.
+- `npm.cmd install` turns on the git pre-commit hook (`.githooks/pre-commit`). It blocks a commit with no new change-log entry, or with files added, removed or renamed without updating the overview. CI runs the same check on every push and pull request.
+- In GitHub Copilot CLI, the repository hooks (`.github/hooks/architecture-docs.json`) give the AI the latest change-log titles at the start of a session, and remind it after it edits code without updating the docs. Copilot CLI runs repository hooks only after you trust the folder.
+
 ## License
 
 [MIT](LICENSE)

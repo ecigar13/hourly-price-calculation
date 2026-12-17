@@ -1,0 +1,4 @@
+#!/bin/sh
+# Blocks a commit that changes the repository without updating the architecture docs.
+# Enabled by `npm install` (the "prepare" script sets core.hooksPath to .githooks).
+exec node scripts/check-docs.mjs --staged

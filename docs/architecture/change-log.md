@@ -2,6 +2,18 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-18 — Automatic architecture-docs triggers and fast AI catch-up
+
+- **What:** Added `scripts/check-docs.mjs` and four triggers that keep the docs in step with every change by a person or an AI:
+  - **Scoped instructions:** every source file must now match a scoped instruction's `applyTo` (new test), and each instruction ends with a "Docs to update" section. New `docs-sync.instructions.md` covers the checks, hooks and docs.
+  - **Git pre-commit hook:** `.githooks/pre-commit`, enabled by `npm install` through `prepare`.
+  - **CI step:** in `release.yml`, it fails a push or pull request without a new change-log entry, or with added/removed/renamed files and no `overview.md` update.
+  - **Copilot CLI repository hooks:** `.github/hooks/architecture-docs.json` gives a new session the latest change-log titles and reminds the AI of missing doc updates after it edits code.
+  - **Catch-up path:** `.github/copilot-instructions.md` gained "Catch up quickly", a docs-first reading path.
+- **Why:** The user asked for a trigger so that every change documents the architecture, and so that a new AI session can understand the repository quickly from the docs instead of the code. The model is the scoped-instruction pattern (`applyTo` globs that point the AI at the docs for the area it edits), with automated checks added.
+- **Architecture impact:** No change to the app at run time. Adds a developer-time tool (`scripts/check-docs.mjs`, dependency-free) and enforcement at four points: editing, commit, CI and tests. CI now checks out the full history (`fetch-depth: 0`) to compare commits.
+- **Docs updated:** `architecture-sync.architecture.md` (Enforcement), `overview.md` (file map), `.github/copilot-instructions.md`, all scoped instructions, new `docs-sync.instructions.md`, `README.md` (For developers), this log.
+
 ## 2026-12-17 — Document where the database is stored
 
 - **What:** Added a "Where the data is stored" section to the README and made the database lookup order explicit in the overview.
