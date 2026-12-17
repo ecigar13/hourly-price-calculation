@@ -2,6 +2,13 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-17 — Document where the database is stored
+
+- **What:** Added a "Where the data is stored" section to the README and made the database lookup order explicit in the overview.
+- **Why:** The user asked to record where the app keeps its database at run time.
+- **Architecture impact:** None; documentation of existing behavior in `main.mjs`.
+- **Docs updated:** `README.md`, `overview.md`, this log.
+
 ## 2026-12-16 — Fix the first CI run
 
 - **What:** The overview no longer backticks the generated SEA config path, and the workflow uses `actions/checkout@v5` and `actions/setup-node@v5`.

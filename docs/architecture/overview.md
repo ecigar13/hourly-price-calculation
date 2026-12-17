@@ -63,11 +63,15 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 
 ## Where data lives
 
-| Run mode | Database | Logs |
-| --- | --- | --- |
-| `.exe` | `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db` (outside the `.exe`, so replacing the `.exe` keeps all data). On first start, a `data\hourly.db` found next to the `.exe` is copied there. | `logs\` next to the database |
-| `npm start` | `data/hourly.db` in the repository (git-ignored) | `data/logs/` |
-| Either | `DATABASE_PATH` overrides the database path. | |
+`databasePath()` in `main.mjs` picks the database at startup, first match wins, and prints it to the console:
+
+| Order | Condition | Database | Logs |
+| --- | --- | --- | --- |
+| 1 | `DATABASE_PATH` set (environment or `.env`) | That path | `logs\` next to it |
+| 2 | Running as the `.exe` (`node:sea` `isSea()`) | `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db` (outside the `.exe`, so replacing the `.exe` keeps all data). On first start, a `data\hourly.db` found next to the `.exe` is copied there with `vacuum into`. | `logs\` next to the database |
+| 3 | Running from source (`npm start`) | `data/hourly.db` in the repository (git-ignored; `defaultDatabasePath` in `db.mjs`) | `data/logs/` |
+
+SQLite runs in WAL mode, so `hourly.db-wal` and `hourly.db-shm` sit next to the database and can hold recent changes; copy all `hourly.db*` files together with the app stopped.
 
 Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3-<time>.db` next to it with `vacuum into`. A database from a newer app version is refused (`DB_NEWER`) and left unchanged.
 

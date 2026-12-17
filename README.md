@@ -10,7 +10,25 @@ A free, open-source app for a small hotel's front desk on one Windows PC. Staff 
 
 Windows may warn that the app is from an unknown publisher until the release is code-signed: choose **More info** → **Run anyway**.
 
-Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v3-….db`). There is no automatic backup; copy that folder if you want one.
+Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v3-….db`). There is no automatic backup; copy that folder if you want one. See [Where the data is stored](#where-the-data-is-stored).
+
+## Where the data is stored
+
+When the app starts, `main.mjs` chooses the database file in this order and prints it in the console window (`Dữ liệu / Data: …`):
+
+1. **`DATABASE_PATH` is set** (environment variable or `.env`): that path.
+2. **Running `HourlyPriceCalculation.exe`:** `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, for example `C:\Users\<user>\AppData\Local\HourlyPriceCalculation\hourly.db`. It is outside the `.exe`, so deleting or replacing the `.exe` keeps the data. On the first start, if that file does not exist but `data\hourly.db` exists next to the `.exe`, it is copied there.
+3. **Running from source (`npm.cmd start`):** `data\hourly.db` in the repository folder. The `data\` folder is git-ignored and never pushed.
+
+The same folder also holds:
+
+- `hourly.db-wal` and `hourly.db-shm`: SQLite working files. Recent changes may still be in the `-wal` file, so to copy the data, stop the app and copy all `hourly.db*` files together.
+- `hourly.db.before-v3-<time>.db`: the automatic copy made before a database upgrade.
+- `logs\`: daily log files (`app-YYYY-MM-DD.log`, kept 14 days).
+
+The manager's support file (**Support** → **Download support file**) also shows the data file and logs folder.
+
+**Replacing the `.exe` keeps every sign-in working.** Staff names, PIN hashes, the manager's authenticator secret and the recovery code hash are all stored in `hourly.db`, not in the `.exe`. After an update, everyone signs in with the same PIN and the same authenticator app; only the current session ends, because restarting the app signs everyone out. This holds as long as the new `.exe` runs under the **same Windows user** (`%LOCALAPPDATA%` is per user). If you move to another Windows user or another PC, stop the app and copy the whole `HourlyPriceCalculation` folder to the new user's `%LOCALAPPDATA%` first. Otherwise the app starts empty and shows the manager setup screen again.
 
 ## First start: create the manager
 
