@@ -6,12 +6,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { hashSecret, legacyPinPattern, normalizeRecoveryCode, pinPattern, secretMatches } from './auth.mjs';
 import { AppError } from './public/i18n.mjs';
 import { priceStay } from './public/pricing.mjs';
-import { defaultRates, isRoomType, isValidRate, rateAt, rateFields, roomTypes } from './public/rates.mjs';
+import {
+  defaultRates, isPricingMode, isRateAmount, isRoomType, isValidRate, nightRateFields, rateAt, rateFields, roomTypes,
+} from './public/rates.mjs';
 
-export const schemaVersion = 3;
+export const schemaVersion = 4;
 export const defaultDatabasePath = fileURLToPath(new URL('./data/hourly.db', import.meta.url));
+const overrideFields = nightRateFields.map((field) => `override_${field}`);
+const computedUnits = ['billed_hours', 'nights', 'early_hours', 'late_hours'];
 const auditedFields = ['room', 'room_type', 'time_in', 'time_out', 'surcharge', 'notes',
-  'adjusted_total', 'adjustment_reason', 'rate_id', 'billed_hours', 'room_price', 'total_price'];
+  'adjusted_total', 'adjustment_reason', 'pricing_mode', ...overrideFields, 'rate_id', ...computedUnits, 'room_price', 'total_price'];
 const lateEditMs = 24 * 3_600_000;
 
 const schemaV1 = `
@@ -131,6 +135,20 @@ alter table stay_events add column reasons text not null default '[]';
 create index stays_open_room_idx on stays (room) where time_out is null;
 `;
 
+const schemaV4 = `
+alter table rates add column nightly integer check (nightly >= 0);
+alter table rates add column early_hour integer check (early_hour >= 0);
+alter table rates add column late_hour integer check (late_hour >= 0);
+alter table rates add column pricing_mode text not null default 'hourly'
+  check ((pricing_mode = 'hourly' and nightly is null and early_hour is null and late_hour is null) or
+    (pricing_mode = 'night' and nightly is not null and early_hour is not null and late_hour is not null));
+alter table stays add column pricing_mode text not null default 'hourly' check (pricing_mode in ('hourly', 'night'));
+${overrideFields.map((field) => `alter table stays add column ${field} integer check (${field} >= 0);`).join('\n')}
+alter table stays add column nights integer;
+alter table stays add column early_hours integer;
+alter table stays add column late_hours integer;
+`;
+
 const deleteGuards = `
 create trigger if not exists stay_events_no_delete before delete on stay_events
 begin select raise(abort, 'The audit log is append-only.'); end;
@@ -138,8 +156,7 @@ create trigger if not exists stays_no_delete before delete on stays
 begin select raise(abort, 'Stays cannot be deleted.'); end;
 `;
 
-const stayColumns = `s.id, s.room, s.room_type, s.time_in, s.time_out, s.surcharge, s.notes,
-  s.adjusted_total, s.adjustment_reason, s.rate_id, s.billed_hours, s.room_price, s.total_price,
+const stayColumns = `s.id, ${auditedFields.map((field) => `s.${field}`).join(', ')},
   s.created_at, s.updated_at, c.name as created_by, u.name as updated_by
   from stays s join staff c on c.id = s.created_by join staff u on u.id = s.updated_by`;
 
@@ -213,6 +230,7 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
         }
         db.exec('update stays set rate_id = (select id from rates where rates.room_type = stays.room_type order by id limit 1)');
       }
+      if (version < 4) db.exec(schemaV4);
       db.exec(`${deleteGuards} pragma user_version = ${schemaVersion};`);
     });
   } catch (error) {
@@ -245,10 +263,10 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     addRoom: db.prepare('insert into rooms (number, room_type, active, created_at) values (?, ?, 1, ?)'),
     updateRoom: db.prepare('update rooms set room_type = ?, active = ? where id = ?'),
     rates: db.prepare(`select r.id, r.room_type, r.one_hour, r.first_hour, r.additional_hour, r.effective_from,
-      r.reason, f.name as created_by from rates r left join staff f on f.id = r.created_by
+      r.pricing_mode, r.nightly, r.early_hour, r.late_hour, r.reason, f.name as created_by from rates r left join staff f on f.id = r.created_by
       order by r.effective_from, r.id`),
     addRate: db.prepare(`insert into rates (room_type, one_hour, first_hour, additional_hour, effective_from,
-      created_by, created_at, reason) values (?, ?, ?, ?, ?, ?, ?, ?)`),
+      created_by, created_at, reason, pricing_mode, nightly, early_hour, late_hour) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     setting: db.prepare('select value from settings where key = ?'),
     putSetting: db.prepare('insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value'),
     stay: db.prepare(`select ${stayColumns} where s.id = ?`),
@@ -257,16 +275,12 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     report: db.prepare(`select ${stayColumns} where s.time_out >= ? and s.time_out < ? order by s.time_out, s.id`),
     openCount: db.prepare('select count(*) as count from stays where time_out is null'),
     openInRoom: db.prepare('select id from stays where room = ? collate nocase and time_out is null and id != ?'),
-    insertStay: db.prepare(`insert into stays (id, room, room_type, time_in, time_out, surcharge, notes,
-      adjusted_total, adjustment_reason, rate_id, billed_hours, room_price, total_price,
+    insertStay: db.prepare(`insert into stays (id, ${auditedFields.join(', ')},
       created_by, created_at, updated_by, updated_at)
-      values ($id, $room, $room_type, $time_in, $time_out, $surcharge, $notes,
-      $adjusted_total, $adjustment_reason, $rate_id, $billed_hours, $room_price, $total_price,
+      values ($id, ${auditedFields.map((field) => `$${field}`).join(', ')},
       $staff, $now, $staff, $now)`),
-    updateStay: db.prepare(`update stays set room = $room, room_type = $room_type, time_in = $time_in,
-      time_out = $time_out, surcharge = $surcharge, notes = $notes, adjusted_total = $adjusted_total,
-      adjustment_reason = $adjustment_reason, rate_id = $rate_id, billed_hours = $billed_hours,
-      room_price = $room_price, total_price = $total_price, updated_by = $staff, updated_at = $now
+    updateStay: db.prepare(`update stays set ${auditedFields.map((field) => `${field} = $${field}`).join(', ')},
+      updated_by = $staff, updated_at = $now
       where id = $id`),
     insertEvent: db.prepare(`insert into stay_events (stay_id, staff_id, action, changes, at, source, flagged, risk, reasons)
       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -327,17 +341,39 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     if (!room.active && !sameRoom) throw new AppError('ROOM_INACTIVE');
     // An edit that keeps the room keeps the room type the stay was saved with.
     const room_type = sameRoom ? previous.room_type : room.room_type;
-    const rate = rateAt(allRates(), room_type, data.time_in);
+    const pricing_mode = data.pricing_mode ?? previous?.pricing_mode ?? 'hourly';
+    if (!isPricingMode(pricing_mode) || (previous && pricing_mode !== previous.pricing_mode)) throw new AppError('BAD_PRICING_MODE');
+    const rate = rateAt(allRates(), room_type, data.time_in, pricing_mode);
     const adjusted = data.adjusted_total ?? null;
-    const price = priceStay(data.time_in, data.time_out, rate, data.surcharge, adjusted);
+    const overrides = {};
+    for (const field of nightRateFields) {
+      const key = `override_${field}`;
+      const value = Object.hasOwn(data, key) ? data[key] : previous?.[key] ?? null;
+      if (value !== null) {
+        if (pricing_mode !== 'night' || !isRateAmount(value)) throw new AppError('BAD_RATE');
+        if (data.time_out === null) throw new AppError('ADJUST_NEEDS_CHECKOUT');
+      }
+      overrides[field] = value === rate?.[field] ? null : value;
+    }
+    const price = priceStay(data.time_in, data.time_out, rate, data.surcharge, adjusted, { mode: pricing_mode, overrides });
     if (adjusted !== null && !price) throw new AppError('ADJUST_NEEDS_CHECKOUT');
-    return {
+    const stay = {
       room: sameRoom ? previous.room : room.number, room_type, time_in: data.time_in, time_out: data.time_out,
       surcharge: data.surcharge, notes: data.notes, adjusted_total: adjusted,
-      adjustment_reason: adjusted === null ? '' : data.adjustment_reason, rate_id: rate.id,
-      billed_hours: price?.hours ?? null, room_price: price?.roomPrice ?? null,
+      adjustment_reason: adjusted === null ? '' : data.adjustment_reason, pricing_mode, rate_id: rate.id,
+      billed_hours: price?.hours ?? null, nights: price?.nights ?? null,
+      early_hours: price?.earlyHours ?? null, late_hours: price?.lateHours ?? null, room_price: price?.roomPrice ?? null,
       total_price: price?.total ?? null,
     };
+    for (const field of nightRateFields) stay[`override_${field}`] = overrides[field];
+    return { stay, rate };
+  }
+
+  function noteOverrides(changes, rate) {
+    for (const field of nightRateFields) {
+      const change = changes[`override_${field}`];
+      if (change && change.from !== change.to) change.suggested = rate[field];
+    }
   }
 
   function assertVacant(stay, id = '') {
@@ -346,7 +382,9 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
 
   function riskReasons(previous, next, changes, at) {
     const reasons = [];
-    if ('adjusted_total' in changes || 'adjustment_reason' in changes) reasons.push('price_adjusted');
+    if ('adjusted_total' in changes || 'adjustment_reason' in changes || overrideFields.some((field) => field in changes)) {
+      reasons.push('price_adjusted');
+    }
     if (previous.total_price !== null && next.total_price !== null && next.total_price < previous.total_price) reasons.push('total_decreased');
     if (previous.time_out && next.time_out && next.time_out < previous.time_out) reasons.push('checkout_earlier');
     if (next.time_in > previous.time_in) reasons.push('checkin_later');
@@ -498,26 +536,30 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     },
 
     listRates: allRates,
-    currentRates() {
+    currentRates(mode = 'hourly') {
       const at = now().toISOString();
       const rates = allRates();
-      return Object.fromEntries(roomTypes.map((type) => [type, rateAt(rates, type, at)]));
+      return Object.fromEntries(roomTypes.map((type) => [type, rateAt(rates, type, at, mode)]));
     },
-    setRate(roomType, rate, reason, actorId, source = 'ui') {
+    setRate(roomType, rate, reason, actorId, source = 'ui', mode = 'hourly') {
       if (!isRoomType(roomType)) throw new AppError('BAD_ROOM_TYPE');
-      if (!isValidRate(rate)) throw new AppError('BAD_RATE');
+      if (!isPricingMode(mode)) throw new AppError('BAD_PRICING_MODE');
+      const night = mode === 'night';
+      const fields = night ? nightRateFields : rateFields;
+      if (!isValidRate(rate, fields)) throw new AppError('BAD_RATE');
       const note = typeof reason === 'string' ? reason.trim() : '';
       if (!plainText(note, 200)) throw new AppError('BAD_REASON');
       return transaction(() => {
         const at = now().toISOString();
-        const current = rateAt(allRates(), roomType, at);
-        const changes = Object.fromEntries(rateFields.filter((field) => current[field] !== rate[field])
-          .map((field) => [field, { from: current[field], to: rate[field] }]));
+        const current = rateAt(allRates(), roomType, at, mode) ?? {};
+        const changes = Object.fromEntries(fields.filter((field) => current[field] !== rate[field])
+          .map((field) => [field, { from: current[field] ?? null, to: rate[field] }]));
         if (!Object.keys(changes).length) throw new AppError('RATE_UNCHANGED');
-        statements.addRate.run(roomType, rate.one_hour, rate.first_hour, rate.additional_hour, at, actorId, at, note);
+        statements.addRate.run(roomType, ...rateFields.map((field) => night ? 0 : rate[field]), at, actorId, at, note,
+          mode, ...nightRateFields.map((field) => night ? rate[field] : null));
         if (note) changes.reason = { from: null, to: note };
         logAdmin(actorId, 'rate_changed', roomType, changes, at, { risk: 'high', reasons: ['rate_changed'], source });
-        return rateAt(allRates(), roomType, at);
+        return rateAt(allRates(), roomType, at, mode);
       });
     },
 
@@ -546,11 +588,13 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
 
     createStay(data, staffId, at = now(), source = 'ui') {
       return transaction(() => {
-        const stay = { id: randomUUID(), ...priced(data) };
+        const { stay: values, rate } = priced(data);
+        const stay = { id: randomUUID(), ...values };
         assertVacant(stay);
         statements.insertStay.run({ ...stay, staff: staffId, now: iso(at) });
         const changes = Object.fromEntries(auditedFields.map((field) => [field, { from: null, to: stay[field] }]));
-        const adjusted = stay.adjusted_total !== null;
+        noteOverrides(changes, rate);
+        const adjusted = stay.adjusted_total !== null || overrideFields.some((field) => stay[field] !== null);
         statements.insertEvent.run(stay.id, staffId, 'created', JSON.stringify(changes), iso(at), source,
           adjusted ? 1 : 0, adjusted ? 'high' : 'normal', JSON.stringify(adjusted ? ['price_adjusted'] : []));
         return plain(statements.stay.get(stay.id));
@@ -561,7 +605,7 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
       return transaction(() => {
         const previous = statements.stay.get(id);
         if (!previous) return null;
-        const next = priced(data, previous);
+        const { stay: next, rate } = priced(data, previous);
         assertVacant(next, id);
         const changes = Object.fromEntries(auditedFields
           .filter((field) => previous[field] !== next[field])
@@ -570,8 +614,9 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
         statements.updateStay.run({ ...next, id, staff: staffId, now: iso(at) });
         // Checking out an open stay is routine; every other edit is flagged for the manager.
         const routineCheckout = previous.time_out === null && next.time_out !== null &&
-          Object.keys(changes).every((field) => ['time_out', 'billed_hours', 'room_price', 'total_price'].includes(field));
+          Object.keys(changes).every((field) => ['time_out', ...computedUnits, 'room_price', 'total_price'].includes(field));
         const reasons = riskReasons(previous, next, changes, iso(at));
+        noteOverrides(changes, rate);
         // Anchor the rate on older histories where it was not previously audited.
         if (!changes.rate_id) changes.rate_id = { from: previous.rate_id, to: next.rate_id };
         statements.insertEvent.run(id, staffId, 'updated', JSON.stringify(changes), iso(at), source,

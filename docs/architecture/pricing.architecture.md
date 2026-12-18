@@ -2,7 +2,7 @@
 
 The pricing rules, where they came from, and where they are implemented. Governed by `.github/instructions/pricing.instructions.md`.
 
-## Rules
+## Hourly rules
 
 1. **Billed hours** = whole elapsed hours, plus one more if the leftover time is **more than 14 minutes** (`remaining > 14 min`). Exactly 14:00 extra does not add an hour; 14:01 does. A stay of 14 minutes or less bills 0 hours.
 2. **Room charge**: 0 hours → 0; 1 hour → one-hour rate; n ≥ 2 hours → first-hour rate + (n − 1) × additional-hour rate.
@@ -24,6 +24,13 @@ Starting rate card (from `BangGia`, seeded from `defaultRates` in `public/rates.
 
 Examples (single room, starting rates): 1h 14m → 100,000; 1h 15m → 130,000; 3h → 160,000.
 
+## Night rate (R18–R20)
+
+- Work in Vietnam calendar dates. The first included block starts at noon on the check-in date. Nights are the calendar-date difference, at least one; final included noon is check-in-date noon plus that many days.
+- Early hours are time before first noon; late hours are time after final noon. Clamp each at zero and round each up independently to a whole hour, with no grace period. No checkout means no price.
+- Room charge = nights × rate per night + early hours × early hourly rate + late hours × late hourly rate. The manager sets all three prices independently for each room type; there are no starting night rate amounts. An agreed total still replaces only the folio total.
+- The signed-in browser fills the three unit rates from the applicable night card. Only explicit overrides are sent. The store resolves the baseline independently, normalizes an override equal to the baseline to null, and flags actual changes with a field name and suggested amount in the audit. Nights and the two hour counts are stored separately from hourly `billed_hours`.
+
 ## Where it is implemented
 
 - `public/rates.mjs` defines the starting rate card and validates rates. `rateAt()` selects a rate from the supplied history; if check-in predates the first entry for a room type, it uses that earliest rate. To change live rates, use the app's **Rates** tab; to change only the starting rates for a new rate history, edit `defaultRates`.
@@ -33,10 +40,10 @@ Examples (single room, starting rates): 1h 14m → 100,000; 1h 15m → 130,000; 
 | --- | --- |
 | `public/app.mjs` | Show the read-only room type and preview the price with the rates from `GET /api/rates`. |
 | `server.mjs` → `validateStay()` | Shape checks (times, incidentals, agreed total, reason). |
-| `db.mjs` → `createStay()` / `updateStay()` | Resolve the room type from `rooms`, select the rate with `rateAt()`, and store `rate_id`, `billed_hours`, `room_price`, `total_price`. Clients send neither room type, rate nor calculated prices. |
+| `db.mjs` → `createStay()` / `updateStay()` | Resolve room type and mode, select the rate with `rateAt()`, apply only validated overrides, and store the rate ID, billed units and prices. Clients never send room type, rate ID or calculated prices. |
 | `db.mjs` → `setRate()` | Append a rate effective now; the change is recorded in `admin_events` as high risk. |
 
-Saved prices are stored, not recomputed on read. Editing a stay reprices it with the rate in force at its check-in time, so a later rate change does not alter it.
+Saved prices are stored, not recomputed on read. Editing a stay reprices it with the rate in force for that mode and room type at its check-in time. The earliest configured rate is used for dates before the first record; later rate changes do not affect those stays.
 
 `priceStay()` and the former SQL functions were verified equal to a direct port of the original `calculateRoundedHour()` / `calculateHourPrice()` for every second from 0 to 30 hours, single and double (216,002 cases each, no mismatches). Re-run an equivalent comparison when R2 or R3 changes.
 
@@ -47,4 +54,4 @@ Saved prices are stored, not recomputed on read. Editing a stay reprices it with
 - **Open stay:** the script produced `#NUM!`; the app shows no price.
 - **Reversed times:** the script billed 0; the app rejects the input.
 - **Edit audit:** the script stamped Y/Z; the app records every change silently and flags it for the manager.
-- **Not implemented:** overnight / weekend overnight pricing and the "quá 10 phút" note in BangGia rows 17–20, which have no rates in the sheet.
+- **Not implemented:** weekend-specific night pricing and the separate "quá 10 phút" grace note in BangGia rows 17–20. Night Rate follows R18, not the incomplete spreadsheet rules.

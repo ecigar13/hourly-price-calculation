@@ -48,3 +48,17 @@ test('open stays have no total and invalid inputs are rejected with error codes'
   assert.throws(() => priceStay(start, after(1), { ...single, additional_hour: 1.5 }, 0), { code: 'BAD_RATE' });
   assert.throws(() => priceStay(start, after(1), null, 0), { code: 'BAD_RATE' });
 });
+
+test('night pricing uses Vietnam noon and rounds the early and late hours independently', () => {
+  const rate = { nightly: 350000, early_hour: 30000, late_hour: 45000 };
+  const price = (from, to, overrides) => priceStay(from, to, rate, 10000, null, { mode: 'night', overrides });
+  assert.deepEqual(price('2026-12-16T05:00:00Z', '2026-12-17T05:00:00Z'),
+    { nights: 1, earlyHours: 0, lateHours: 0, roomPrice: 350000, calculatedTotal: 360000, total: 360000 });
+  assert.deepEqual(price('2026-12-16T03:59:59Z', '2026-12-18T05:00:01Z', { early_hour: 0 }),
+    { nights: 2, earlyHours: 2, lateHours: 1, roomPrice: 745000, calculatedTotal: 755000, total: 755000 });
+  const sameDay = price('2026-12-16T04:00:00Z', '2026-12-16T21:00:00+07:00');
+  assert.deepEqual([sameDay.nights, sameDay.earlyHours, sameDay.lateHours], [1, 1, 0]);
+  const acrossUtcMidnight = price('2026-12-16T17:01:00Z', '2026-12-17T05:00:00Z');
+  assert.deepEqual([acrossUtcMidnight.nights, acrossUtcMidnight.earlyHours], [1, 12]);
+  assert.equal(price('2026-12-16T05:00:00Z', null), null);
+});

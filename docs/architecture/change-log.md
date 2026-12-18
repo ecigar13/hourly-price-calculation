@@ -2,6 +2,20 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-18 — Leave initial night rate amounts blank
+
+- **What:** Removed the initial early check-in and late checkout fee suggestions. The manager enters all three amounts on the first night rate card for each room type (R19).
+- **Why:** The hotel wants explicitly configured rates, not placeholder charges.
+- **Architecture impact:** The form no longer reads initial night fee constants, and the first rate audit records all three amounts as previously unset. The formula, schema and saved rates are unchanged.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `docs/project/hotel-room-rates.md`, this log.
+
+## 2026-12-18 — Add noon-to-noon night rates
+
+- **What:** Added a Night Rate tab, separate single/double nightly rate cards with early/late hourly fees, and editable suggestions with a field-level audit notice on save (R18–R20).
+- **Why:** Front-desk agents need overnight pricing without changing the existing hourly workflow, and the manager needs to see differences from the suggested rates.
+- **Architecture impact:** Schema v4 stores the pricing mode, night units and overrides. The shared pricing module calculates both modes; the local server selects rates by room type and check-in and appends flagged overrides in the same transaction as the stay. The existing room occupancy and CSV workflows handle both modes.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `database.instructions.md`, `local-server.instructions.md`, this log.
+
 ## 2026-12-18 — Show sequential stay versions in reports
 
 - **What:** Replaced before/after pairs in the manager's combined CSV with an original row followed by one numbered row per edit, grouped by stay. Stays without edits still have an original row (R8, R9).

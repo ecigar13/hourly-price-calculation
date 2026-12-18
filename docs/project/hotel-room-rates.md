@@ -14,7 +14,7 @@ If code and this document disagree, do not silently pick one. Report the mismatc
 
 ## 1. Domain summary
 
-- Business: a hotel that sells rooms at an **hourly rate** (day-use). There is no nightly rate in the app.
+- Business: a hotel that sells rooms at an **hourly rate** (day-use) or **night rate** (noon-to-noon).
 - Users: front-desk agents and one manager on one PC. Everyone signs in with their name and a 6-digit PIN; the manager also enters a code from an authenticator app.
 - Unit of work: a **stay** = one guest occupancy of one room, from check-in to check-out.
 - Currency: VND, integer amounts only. Never introduce decimals, rounding, or tax.
@@ -59,8 +59,8 @@ Rule IDs are stable. Cite them in change-log entries and commit messages (for ex
   `h = 0 → 0`; `h = 1 → r.one_hour`; `h ≥ 2 → r.first_hour + (h − 1) × r.additional_hour`.
 - **R4 Folio total.** `total = room charge + surcharge`, unless an agreed total is set (R13). `surcharge` (incidentals) is an integer, `0 ≤ surcharge ≤ 2147483647`, default 0. A 0-hour stay can still have a non-zero total.
 - **R5 Open stay.** `time_out = null` means in-house. `priceStay()` returns `null`, and the stored `billed_hours`, `room_price`, `total_price` are `NULL`. An open stay never has a total.
-- **R6 Order.** `time_out < time_in` is invalid and rejected (`CHECKOUT_BEFORE_CHECKIN`; the `stays` table also has `check (time_out is null or time_out >= time_in)`). `time_out = time_in` is valid → 0 hours.
-- **R7 Authoritative pricing.** Clients never send room types, rates or prices. `db.mjs` computes `rate_id`, `billed_hours`, `room_price`, `total_price` on every create and update and stores them. An edit reprices the stay with the rate in force at its check-in.
+- **R6 Order.** `time_out < time_in` is invalid and rejected (`CHECKOUT_BEFORE_CHECKIN`; the `stays` table also has `check (time_out is null or time_out >= time_in)`). `time_out = time_in` is valid (0 billed hours in hourly mode).
+- **R7 Authoritative pricing.** Clients never set room types, default rates or calculated prices. `db.mjs` computes `rate_id`, billed units, `room_price` and `total_price` on every create and update. An edit reprices the stay with the rate in force at check-in, using any explicit overrides (R20).
 - **R8 Audit trail.** Every create and actual change appends a `stay_events` row with session identity, time, action, `source` and `{ field: { from, to } }` for editable and computed fields. Updates also record the rate ID even if unchanged, as an anchor for replaying older histories. Every account, room, rate and hotel change appends an `admin_events` row. No-op saves do not count. Audit rows, rate rows and reviews cannot be edited or deleted. Staff do not see the audit trail (silent audit); the manager does.
 - **R9 Access.** Staff must sign in before seeing the workspace. All active staff share stays. One session at a time: signing in ends the previous session. Employee sessions expire 10 hours after sign-in; manager sessions after 5 minutes. Only the manager can manage employees, rooms, rates and hotel details, see edit history and flagged changes, and download the support file. Staff identities persist; employees are disabled, never deleted.
 - **R10 Retention.** Open and completed stays and all audit rows stay in SQLite across day changes, restarts and app updates. The app does not delete them.
@@ -71,6 +71,9 @@ Rule IDs are stable. Cite them in change-log entries and commit messages (for ex
 - **R15 Review.** The manager marks each flagged event reviewed once, with an optional note. Reviews cannot be changed or deleted. The tab badge counts unreviewed events.
 - **R16 Manager security.** The first person to open a new installation creates the manager: name, 6-digit PIN twice, authenticator (TOTP, RFC 6238, SHA-1, 6 digits, 30 s, ±1 step), and a one-time recovery code they confirm they wrote down. Nothing is saved until all steps finish. Manager sign-in needs PIN and a code not used before. "Forgot the manager PIN or lost the phone?" takes the recovery code and then requires a new PIN, new authenticator and new recovery code; the old ones stop working and a high-risk `manager_recovered` event is recorded. A manager without an authenticator (terminal setup or older version) must add one at the next sign-in. Wrong PINs, codes and recovery codes count toward the lockout.
 - **R17 Hotel details.** The manager sets the hotel name (≤ 100 characters) and address (≤ 200), shown in the header and at the top of every report, recorded as `hotel_updated` admin events.
+- **R18 Night rate.** Use the **Night Rate** tab to create `pricing_mode = 'night'` stays; existing stays and unqualified creates are hourly. The mode cannot change after saving. In Vietnam time, charge at least one night: `nights = max(1, checkout date − check-in date)` in calendar days. Start the included block at noon on the check-in date and end it `nights` days later. Charge time before that first noon and after that final noon separately; round any partial hour up without a grace period. Room charge is nights × nightly rate + early hours × early rate + late hours × late rate. R4–R6 still apply.
+- **R19 Night rate cards.** The manager sets the base nightly amount and two hourly fees separately for each room type on **Rates**. All three fields start blank and must be entered before saving the first card. Changes append to rate history and are high-risk admin events (R12). The first configured card is also the fallback for earlier check-ins, and later changes do not change the rate for those stays.
+- **R20 Night-rate overrides.** On a closed night stay, staff can replace the suggested nightly, early, and late rates individually (whole VND, 0 to `maxRate`). Empty means use the suggestion. The server independently determines the suggestion and logs each changed override field, including the suggested amount, on the saved event, even at initial creation. Overrides are high-risk `price_adjusted` events (R14); no audit line is written before save.
 
 ## 4. Boundary cases (expected outputs, starting rates)
 
@@ -94,6 +97,8 @@ Generated from `priceStay()`; `test/pricing.test.mjs` covers the starred rows. U
 Composite example: room `302` (double in the room list); 2 h 15 min → 3 billed hours → 130000 + 2 × 40000 = 210000; surcharge 25000 → total 235000.
 
 Composite example crossing midnight: single room; 22:50:00 → 01:04:30 → 3 billed hours (R2 worked example) → 100000 + 2 × 30000 = 160000; surcharge 15000 → total 175000.
+
+Night-rate example: a noon check-in to noon the next day bills one night with no early or late hours. An 11:30 check-in to 13:15 the next day bills one night, one early hour and two late hours at the configured prices.
 
 ## 5. Validation and error codes
 
@@ -139,13 +144,13 @@ The original rate card names these, but has no amounts or complete rules. If a r
 
 | ID | Item | What is known |
 | --- | --- | --- |
-| U1 | Overnight rate, double room | Exists as a category; no amount. |
+| U1 | Removed: night pricing for both room types (R18–R19). | — |
 | U2 | Weekend overnight rate (Saturday and Sunday nights) | Exists as a category; no amount. |
-| U3 | Noon check-in/check-out cutoff | Applies around 12:00 with a 10-minute grace period; the rule text is cut off. This 10-minute grace is separate from the 14-minute hourly grace period. |
+| U3 | Removed: noon cutoff (R18). | The incomplete spreadsheet's 10-minute grace is not used. |
 | U4 | Removed: the rate card is editable (R12). | — |
 | U5 | AI or other automated clients | Planned later (for example an MCP server that signs in as an employee or manager). The server already enforces every rule and audit rows carry `source`; do not add a bypass. |
 
-Until implemented, every stay, including overnight ones, is priced by R2–R4.
+Hourly-mode stays, including those crossing midnight, still use R2–R4.
 
 ## 8. Intentional differences from the spreadsheet script
 
@@ -181,7 +186,7 @@ Verification already done: `priceStay()` and the former SQL pricing functions ma
   4. This file: section 2 and section 4 tables (regenerate from `priceStay()`), composite examples.
   5. `docs/architecture/pricing.architecture.md`, the rate text in `README.md`, `glossary.md`.
   6. `docs/architecture/change-log.md`: entry citing the rule IDs.
-- "Add overnight / weekend pricing" → U1–U3; get exact rules first, then add new rules (R18+) rather than altering R2–R4 silently.
+- "Change a night rate" → use **Rates** (R19); weekend-specific rates remain unspecified (U2).
 - "Who changed this stay?" → R8; `GET /api/stays/:id/history` (manager) or **Flagged changes**. Never add a way to edit or delete audit rows.
 - "Add a room / mark a room as double" → the manager uses **Room list** (R11).
 - "Add a UI string" → both dictionaries in `public/i18n.mjs`.

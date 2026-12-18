@@ -1,10 +1,11 @@
 import { localeFor, pickLanguage, translate } from './i18n.mjs';
 import { priceStay } from './pricing.mjs';
-import { maxRate, rateAt, roomTypes } from './rates.mjs';
+import { maxRate, nightRateFields, rateAt, rateFields, roomTypes } from './rates.mjs';
 
 const byId = (id) => document.getElementById(id);
 const views = ['setup', 'enroll', 'sign-in', 'recover', 'pin-change', 'workspace'];
-const moneyFields = new Set(['surcharge', 'adjusted_total', 'room_price', 'total_price', 'one_hour', 'first_hour', 'additional_hour']);
+const moneyFields = new Set(['surcharge', 'adjusted_total', 'room_price', 'total_price', ...rateFields,
+  ...nightRateFields, ...nightRateFields.map((field) => `override_${field}`)]);
 const timeFields = new Set(['time_in', 'time_out']);
 const stayForm = byId('stay-form');
 const room = byId('room');
@@ -14,6 +15,8 @@ const surcharge = byId('surcharge');
 const notes = byId('notes');
 const adjustedTotal = byId('adjusted-total');
 const adjustReason = byId('adjust-reason');
+const editedNightFields = new Set();
+const tabForStay = (stay) => stay?.pricing_mode === 'night' ? 'night' : 'stays';
 
 let lang = 'vi';
 try {
@@ -34,6 +37,7 @@ let stays = [];
 let editing = null;
 let busy = false;
 let currentTab = 'rooms';
+let pricingMode = 'hourly';
 let requestCounter = 0;
 
 const t = (key, params) => translate(lang, key, params);
@@ -61,6 +65,7 @@ function formatValue(field, value) {
   if (timeFields.has(field)) return showTime(value);
   if (moneyFields.has(field)) return vnd.format(value);
   if (field === 'room_type') return t(`roomType.${value}`);
+  if (field === 'pricing_mode') return t(`pricingMode.${value}`);
   if (field === 'active') return t(value ? 'value.yes' : 'value.no');
   if (field === 'pin') return t('value.changed');
   return String(value);
@@ -396,6 +401,7 @@ function endSession(error) {
   rooms = [];
   stays = [];
   rates = [];
+  editedNightFields.clear();
   ++requestCounter;
   for (const id of ['room-grid', 'stays', 'audit', 'flag-list', 'rate-forms', 'rate-history', 'room-list', 'employee']) byId(id).replaceChildren();
   for (const id of ['stay-form', 'employee-form', 'hotel-form', 'pin-form']) byId(id).reset();
@@ -432,9 +438,22 @@ byId('pin-form').addEventListener('submit', (event) => {
 // ---------- Tabs ----------
 
 function selectTab(name) {
+  const stayTab = name === 'night' || name === 'stays';
+  const mode = name === 'night' ? 'night' : 'hourly';
+  if (busy && stayTab && mode !== pricingMode) return;
   currentTab = name;
   for (const tab of document.querySelectorAll('#tabs [data-tab]')) tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
-  for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== name;
+  for (const panel of document.querySelectorAll('[data-panel]')) {
+    panel.hidden = panel.dataset.panel !== (stayTab ? 'stays' : name);
+  }
+  if (stayTab) {
+    if (mode !== pricingMode) {
+      pricingMode = mode;
+      showStay(null);
+    }
+    renderStays();
+    void loadRooms();
+  }
   if (name === 'rooms') void loadRooms();
   if (name === 'flags') void loadFlags();
   if (name === 'rates') void loadRates();
@@ -457,6 +476,7 @@ async function loadRooms() {
     if (token !== sent) return;
     rooms = list;
     renderRooms();
+    preview();
     byId('rooms-status').textContent = '';
   } catch (error) {
     if (token === sent) byId('rooms-status').textContent = errorText(error);
@@ -487,7 +507,6 @@ function renderRooms() {
 
 async function openRoom(entry) {
   if (busy) return;
-  selectTab('stays');
   if (entry.stay) {
     let stay = stays.find((item) => item.id === entry.stay.id);
     if (!stay) {
@@ -495,9 +514,11 @@ async function openRoom(entry) {
       stay = stays.find((item) => item.id === entry.stay.id);
     }
     if (!stay) return;
+    selectTab(tabForStay(stay));
     showStay(stay);
     timeOut.value = toLocal(new Date());
   } else {
+    selectTab('stays');
     showStay(null);
     room.value = entry.number;
     timeIn.value = toLocal(new Date());
@@ -540,13 +561,21 @@ byId('room-add-form').addEventListener('submit', (event) => {
 
 function draft() {
   const adjusted = adjustedTotal.value === '' && !adjustedTotal.validity.badInput ? null : adjustedTotal.valueAsNumber;
-  return {
+  const data = {
     room: room.value, time_in: toUtc(timeIn.value),
     time_out: timeOut.value ? toUtc(timeOut.value) : null,
     surcharge: surcharge.value === '' && !surcharge.validity.badInput ? 0 : surcharge.valueAsNumber,
     notes: notes.value, adjusted_total: Number.isNaN(adjusted) ? -1 : adjusted,
-    adjustment_reason: adjusted === null ? '' : adjustReason.value,
+    adjustment_reason: adjusted === null ? '' : adjustReason.value, pricing_mode: pricingMode,
   };
+  if (pricingMode === 'night') {
+    for (const field of nightRateFields) {
+      const input = byId(field);
+      data[`override_${field}`] = !data.time_out || !editedNightFields.has(field) ? null
+        : input.validity.badInput ? -1 : input.value === '' ? null : input.valueAsNumber;
+    }
+  }
+  return data;
 }
 
 function roomTypeOf(number) {
@@ -557,6 +586,15 @@ function roomTypeOf(number) {
 function preview() {
   const data = draft();
   const type = data.room ? roomTypeOf(data.room) : null;
+  const night = data.pricing_mode === 'night';
+  const rate = type && data.time_in ? rateAt(rates, type, data.time_in, data.pricing_mode) : null;
+  byId('night-prices').hidden = !night;
+  const showNightRates = night && rate && data.time_out && data.time_out >= data.time_in;
+  for (const field of nightRateFields) {
+    const input = byId(field);
+    input.disabled = !showNightRates;
+    if (!editedNightFields.has(field)) input.value = showNightRates ? rate[field] : '';
+  }
   const agreedTotal = data.adjusted_total !== null && data.adjusted_total >= 0 ? data.adjusted_total : null;
   byId('room-type').textContent = type ? t(`roomType.${type}`) : '—';
   let result = null;
@@ -565,13 +603,18 @@ function preview() {
   else if (!data.time_in) message = t('price.enterTimes');
   else {
     try {
-      result = priceStay(data.time_in, data.time_out, rateAt(rates, type, data.time_in), data.surcharge, agreedTotal);
+      const overrides = Object.fromEntries(nightRateFields.map((field) => [field, data[`override_${field}`]]));
+      result = priceStay(data.time_in, data.time_out, rate, data.surcharge, agreedTotal, { mode: data.pricing_mode, overrides });
       if (!result) message = t('price.open');
     } catch (error) {
       message = errorText(error);
     }
   }
-  byId('hours').textContent = result ? result.hours : '—';
+  for (const [id, value] of [['hours', result?.hours], ['nights', result?.nights],
+    ['early-hours', result?.earlyHours], ['late-hours', result?.lateHours]]) {
+    byId(`${id}-row`).hidden = id === 'hours' ? night : !night;
+    byId(id).textContent = value ?? '—';
+  }
   byId('room-price').textContent = result ? vnd.format(result.roomPrice) : '—';
   byId('calculated-row').hidden = !result || agreedTotal === null;
   byId('calculated').textContent = result ? vnd.format(result.calculatedTotal) : '—';
@@ -580,12 +623,14 @@ function preview() {
 }
 
 function renderStayTitle() {
-  byId('stay-title').textContent = t(editing ? 'stay.edit' : 'stay.new');
+  byId('stay-title').textContent = t(pricingMode === 'night' ? (editing ? 'night.edit' : 'night.new')
+    : (editing ? 'stay.edit' : 'stay.new'));
   byId('new-stay').textContent = t(editing ? 'stay.new' : 'stay.clear');
 }
 
 function showStay(stay) {
   editing = stay;
+  editedNightFields.clear();
   stayForm.reset();
   renderRooms();
   if (stay) {
@@ -596,6 +641,12 @@ function showStay(stay) {
     notes.value = stay.notes;
     adjustedTotal.value = stay.adjusted_total ?? '';
     adjustReason.value = stay.adjustment_reason;
+    for (const field of nightRateFields) {
+      const value = stay[`override_${field}`];
+      if (value == null) continue;
+      editedNightFields.add(field);
+      byId(field).value = value;
+    }
   }
   byId('adjust').open = stay?.adjusted_total != null;
   renderStayTitle();
@@ -608,11 +659,13 @@ function showStay(stay) {
 
 function changeList(changes, created) {
   const list = element('ul');
-  for (const [field, { from, to }] of Object.entries(changes)) {
+  for (const [field, { from, to, suggested }] of Object.entries(changes)) {
     if (!created && from === to) continue;
     if (created && (to === null || to === '')) continue;
     const label = t(`change.${field}`);
-    list.append(element('li', { text: created ? `${label}: ${formatValue(field, to)}` : `${label}: ${formatValue(field, from)} → ${formatValue(field, to)}` }));
+    const before = formatValue(field, from ?? suggested);
+    const after = formatValue(field, to ?? suggested);
+    list.append(element('li', { text: created && suggested === undefined ? `${label}: ${after}` : `${label}: ${before} → ${after}` }));
   }
   return list;
 }
@@ -647,7 +700,8 @@ async function refreshStays() {
 }
 
 function renderStays() {
-  byId('stays').replaceChildren(...stays.map((stay) => {
+  const visible = stays.filter((stay) => tabForStay(stay) === (pricingMode === 'night' ? 'night' : 'stays'));
+  byId('stays').replaceChildren(...visible.map((stay) => {
     const end = stay.time_out ? `${showTime(stay.time_out)} · ${vnd.format(stay.total_price)}` : t('saved.open');
     const by = stay.updated_by === stay.created_by ? t('saved.by', { name: stay.created_by })
       : t('saved.editedBy', { created: stay.created_by, updated: stay.updated_by });
@@ -660,12 +714,18 @@ function renderStays() {
     return element('li', { className: stay.time_out ? '' : 'open' },
       element('span', { text: `${stay.room} (${t(`roomType.${stay.room_type}`)}) · ${showTime(stay.time_in)} → ${end} · ${by}` }), edit);
   }));
-  byId('stays-status').textContent = stays.length ? '' : t('saved.empty');
+  byId('stays-status').textContent = visible.length ? '' : t('saved.empty');
 }
 
-stayForm.addEventListener('input', () => {
+stayForm.addEventListener('input', (event) => {
+  const input = event.target;
+  if (nightRateFields.includes(input.id)) editedNightFields.add(input.id);
   byId('save-status').textContent = '';
   preview();
+});
+stayForm.addEventListener('focusout', (event) => {
+  const input = event.target;
+  if (nightRateFields.includes(input.id) && !input.value && !input.validity.badInput && editedNightFields.delete(input.id)) preview();
 });
 for (const [id, input] of [['check-in-now', timeIn], ['check-out-now', timeOut]]) {
   byId(id).addEventListener('click', () => {
@@ -685,9 +745,11 @@ stayForm.addEventListener('submit', (event) => {
   busy = true;
   byId('stay-fields').disabled = true;
   const target = editing;
+  const sent = token;
   void run('save-status', async () => {
     try {
       const stay = await api(target ? `/api/stays/${target.id}` : '/api/stays', { method: target ? 'PATCH' : 'POST', body: draft() });
+      if (sent !== token || stay.pricing_mode !== pricingMode) return '';
       showStay(stay);
       void refreshStays();
       void loadRooms();
@@ -785,7 +847,7 @@ function renderFlag(item) {
       if (!stays.some((stay) => stay.id === item.stay_id)) await refreshStays();
       const stay = stays.find((entry) => entry.id === item.stay_id);
       if (!stay) return;
-      selectTab('stays');
+      selectTab(tabForStay(stay));
       showStay(stay);
     }));
   }
@@ -802,7 +864,7 @@ async function loadRates() {
   try {
     const result = await api('/api/rates');
     if (token !== sent) return;
-    rates = result.rates;
+    rates = [...result.rates, ...result.night_rates];
     preview();
     if (session?.admin) renderRates();
   } catch (error) {
@@ -812,21 +874,23 @@ async function loadRates() {
 
 function renderRates() {
   const now = new Date().toISOString();
-  byId('rate-forms').replaceChildren(...roomTypes.map((type) => {
-    const current = rateAt(rates, type, now) ?? {};
-    const form = element('form', { className: 'card' }, element('h3', { text: t(`roomType.${type}`) }));
+  const fieldLabels = { one_hour: 'field.oneHour', first_hour: 'field.firstHour', additional_hour: 'field.additionalHour' };
+  byId('rate-forms').replaceChildren(...['hourly', 'night'].flatMap((mode) => roomTypes.map((type) => {
+    const night = mode === 'night';
+    const current = rateAt(rates, type, now, mode) ?? {};
+    const form = element('form', { className: 'card' }, element('h3', { text: `${t(`pricingMode.${mode}`)} · ${t(`roomType.${type}`)}` }));
     const inputs = {};
-    for (const [field, key] of [['one_hour', 'field.oneHour'], ['first_hour', 'field.firstHour'], ['additional_hour', 'field.additionalHour']]) {
+    for (const field of night ? nightRateFields : rateFields) {
       inputs[field] = element('input', { attrs: { type: 'number', min: '0', max: String(maxRate), step: '1', required: '' } });
       inputs[field].value = current[field] ?? '';
-      form.append(element('label', {}, element('span', { text: t(key) }), ' ', inputs[field]));
+      form.append(element('label', {}, element('span', { text: t(fieldLabels[field] ?? `change.${field}`) }), ' ', inputs[field]));
     }
     const reason = element('input', { attrs: { maxlength: '200' } });
     form.append(element('label', {}, element('span', { text: t('field.reason') }), ' ', reason),
       element('button', { text: t('rates.save'), attrs: { type: 'submit' } }));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      const body = { room_type: type, reason: reason.value };
+      const body = { room_type: type, reason: reason.value, pricing_mode: mode };
       for (const [field, input] of Object.entries(inputs)) body[field] = input.valueAsNumber;
       void run('rates-status', async () => {
         await api('/api/rates', { method: 'POST', body });
@@ -836,9 +900,11 @@ function renderRates() {
       });
     });
     return form;
-  }));
-  byId('rate-history').replaceChildren(...[...rates].reverse().map((rate) => element('li', {},
-    element('span', { text: `${t(`roomType.${rate.room_type}`)}: ${vnd.format(rate.one_hour)} / ${vnd.format(rate.first_hour)} + ${vnd.format(rate.additional_hour)}` }),
+  })));
+  byId('rate-history').replaceChildren(...[...rates].sort((a, b) => b.effective_from.localeCompare(a.effective_from) || b.id - a.id).map((rate) => element('li', {},
+    element('span', { text: `${t(`pricingMode.${rate.pricing_mode}`)} · ${t(`roomType.${rate.room_type}`)}: ${rate.pricing_mode === 'night'
+      ? nightRateFields.map((field) => `${t(`change.${field}`)}: ${vnd.format(rate[field])}`).join(' / ')
+      : `${vnd.format(rate.one_hour)} / ${vnd.format(rate.first_hour)} + ${vnd.format(rate.additional_hour)}`}` }),
     element('span', { className: 'hint', text: rate.created_by
       ? `${t('rates.since', { time: showTime(rate.effective_from) })} · ${rate.created_by}${rate.reason ? ` · ${rate.reason}` : ''}`
       : t('rates.start') }))));

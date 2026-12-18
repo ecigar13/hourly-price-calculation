@@ -7,17 +7,17 @@ export const defaultRates = {
 };
 
 export const rateFields = ['one_hour', 'first_hour', 'additional_hour'];
+export const nightRateFields = ['nightly', 'early_hour', 'late_hour'];
 export const maxRate = 100_000_000;
 export const isRoomType = (value) => roomTypes.includes(value);
-export const isValidRate = (rate) => rate != null && rateFields.every((field) => {
-  const value = rate[field];
-  return Number.isInteger(value) && value >= 0 && value <= maxRate;
-});
+export const isPricingMode = (mode) => mode === 'hourly' || mode === 'night';
+export const isRateAmount = (value) => Number.isInteger(value) && value >= 0 && value <= maxRate;
+export const isValidRate = (rate, fields = rateFields) => rate != null && fields.every((field) => isRateAmount(rate[field]));
 
 // For check-ins before the first recorded rate, use that earliest rate.
-export function rateAt(rates, roomType, timeIn) {
+export function rateAt(rates, roomType, timeIn, mode = 'hourly') {
   const options = rates
-    .filter((rate) => rate.room_type === roomType)
+    .filter((rate) => rate.room_type === roomType && (rate.pricing_mode ?? 'hourly') === mode)
     .sort((a, b) => (a.effective_from < b.effective_from ? -1 : a.effective_from > b.effective_from ? 1 : a.id - b.id));
   let chosen = options[0] ?? null;
   for (const rate of options) if (rate.effective_from <= timeIn) chosen = rate;

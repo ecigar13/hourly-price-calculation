@@ -300,6 +300,69 @@ test('rate changes apply from now on, saved stays keep their rate, and every cha
   assert.deepEqual([flag.subject, flag.risk, flag.changes.one_hour, flag.changes.reason.to], ['single', 'high', { from: 100000, to: 120000 }, 'New year']);
 });
 
+test('night rates are isolated by room type and mode, and draft overrides are audited on save', async (t) => {
+  const { call, clock, employee, manager } = await start(t);
+  const night = { ...openStay, pricing_mode: 'night', room: '101',
+    time_in: '2026-12-17T04:00:00.000Z', time_out: '2026-12-18T05:01:00.000Z' };
+  const single = { pricing_mode: 'night', room_type: 'single', nightly: 300000, early_hour: 30000, late_hour: 45000 };
+  const double = { ...single, room_type: 'double', nightly: 450000, early_hour: 50000, late_hour: 60000 };
+  const changeRate = (headers, body) => call('/api/rates', { method: 'POST', headers, body });
+  const create = (headers, body) => call('/api/stays', { method: 'POST', headers, body });
+  const lan = await employee('Lan', '123456');
+  assert.equal((await changeRate(lan, single)).status, 403);
+  assert.equal((await create(lan, night)).body.code, 'NIGHT_RATE_REQUIRED');
+  const owner = await manager();
+  assert.equal((await changeRate(owner, { ...single, nightly: null })).body.code, 'BAD_RATE');
+  assert.equal((await changeRate(owner, { ...single, late_hour: undefined })).body.code, 'BAD_RATE');
+  assert.equal((await changeRate(owner, single)).status, 200);
+  const { body: flags } = await call('/api/flags', { headers: owner });
+  const firstRate = flags.items.find((item) => item.action === 'rate_changed');
+  assert.deepEqual(firstRate.changes.early_hour, { from: null, to: 30000 });
+  assert.deepEqual(firstRate.changes.late_hour, { from: null, to: 45000 });
+  const rates = (await changeRate(owner, double)).body;
+  assert.equal(rates.current_night.double.early_hour, 50000);
+  assert.equal(rates.current.single.one_hour, 100000);
+  assert.equal(rates.night_rates.length, 2);
+
+  const agent = await employee('Lan', '123456');
+  assert.equal((await create(agent, { ...night, override_nightly: 1.5 })).body.code, 'BAD_RATE');
+  assert.equal((await create(agent, { ...night, time_out: null, override_nightly: 1 })).body.code, 'ADJUST_NEEDS_CHECKOUT');
+  const { status, body: stay } = await create(agent, { ...night, override_nightly: 250000, override_early_hour: 0,
+    override_late_hour: 45000, room_price: 1 });
+  assert.equal(status, 201);
+  assert.deepEqual([stay.billed_hours, stay.nights, stay.early_hours, stay.late_hours, stay.room_price, stay.total_price],
+    [null, 1, 1, 1, 295000, 305000]);
+  assert.equal(stay.override_late_hour, null, 'entering the suggested amount is not an override');
+  assert.equal((await call(`/api/stays/${stay.id}/history`, { headers: agent })).status, 403);
+  const { body: open } = await create(agent, { ...night, room: '302', time_out: null });
+  assert.equal(open.total_price, null);
+  const patch = (body) => call(`/api/stays/${open.id}`, { method: 'PATCH', headers: agent, body });
+  assert.equal((await patch({ ...night, room: '302', pricing_mode: 'hourly' })).body.code, 'BAD_PRICING_MODE');
+  const closed = await patch({ ...night, room: '302' });
+  assert.equal(closed.body.room_price, 560000);
+
+  clock.now = Date.parse('2026-12-18T06:00:00.000Z');
+  const reviewer = await manager();
+  assert.equal((await changeRate(reviewer, { ...single, nightly: 350000, late_hour: 55000 })).status, 200);
+  const { body: edits } = await call(`/api/stays/${stay.id}/history`, { headers: reviewer });
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].staff, 'Lan');
+  assert.equal(edits[0].flagged, true);
+  assert.equal(edits[0].risk, 'high');
+  assert.deepEqual(edits[0].changes.override_nightly, { from: null, to: 250000, suggested: 300000 });
+  assert.deepEqual(edits[0].changes.override_early_hour, { from: null, to: 0, suggested: 30000 });
+  assert.deepEqual(edits[0].changes.override_late_hour, { from: null, to: null });
+  const { body: checkoutEvents } = await call(`/api/stays/${open.id}/history`, { headers: reviewer });
+  assert.equal(checkoutEvents[1].flagged, false);
+  const updated = await call(`/api/stays/${stay.id}`, { method: 'PATCH', headers: reviewer,
+    body: { ...night, notes: 'Kept the original rates', override_nightly: null } });
+  assert.deepEqual([updated.body.rate_id, updated.body.total_price], [stay.rate_id, 355000]);
+  const query = 'from=2026-12-18T00:00:00.000Z&to=2026-12-19T00:00:00.000Z';
+  const { body: csv } = await call(`/api/report?${query}`, { headers: reviewer });
+  assert.match(csv, /Nightly rate override,Early check-in rate override,Late checkout rate override/);
+  assert.match(csv, /Night rate,1,1,1,250000,0,/);
+});
+
 test('the manager edits the hotel name and address, which appear on every screen and report', async (t) => {
   const { call, employee, manager } = await start(t);
   const lan = await employee('Lan', '123456');
@@ -378,7 +441,7 @@ test('the support file and browser error reports help the developer without expo
   const owner = await manager();
   const support = await call('/api/support', { headers: owner });
   assert.match(support.body, /App version: 9\.9\.9/);
-  assert.match(support.body, /Database schema: 3/);
+  assert.match(support.body, /Database schema: 4/);
   assert.ok(support.body.includes(reported.body.id));
   assert.ok(!support.body.includes(secret));
   assert.ok(!support.body.includes('123456'));
@@ -432,11 +495,12 @@ test('upgrading a version 2 database keeps every record, backs it up first, and 
   const path = join(dir, 'hourly.db');
   makeVersion2Database(path);
   const store = openDatabase(path);
-  assert.ok(readdirSync(dir).some((name) => /^hourly\.db\.before-v3-.+\.db$/.test(name)));
-  assert.equal(store.schemaVersion(), 3);
+  assert.ok(readdirSync(dir).some((name) => /^hourly\.db\.before-v4-.+\.db$/.test(name)));
+  assert.equal(store.schemaVersion(), 4);
   assert.deepEqual(store.listRooms().map((room) => [room.number, room.room_type]), [['302', 'single']]);
   const stay = store.getStay('11111111-1111-1111-1111-111111111111');
   assert.deepEqual([stay.room_type, stay.total_price, stay.created_by, stay.notes], ['single', 130000, 'Lan', 'old']);
+  assert.deepEqual([stay.pricing_mode, stay.nights, stay.override_nightly], ['hourly', null, null]);
   assert.ok(stay.rate_id);
   assert.equal(store.stayHistory(stay.id)[0].flagged, false);
   assert.equal(store.flags().items.length, 0);
@@ -470,7 +534,51 @@ test('upgrading a version 2 database keeps every record, backs it up first, and 
 
   const again = openDatabase(path);
   again.close();
-  assert.equal(readdirSync(dir).filter((name) => name.includes('before-v3')).length, 1);
+  assert.equal(readdirSync(dir).filter((name) => name.includes('before-v4')).length, 1);
+});
+
+test('upgrading version 3 preserves hourly prices, rate IDs, and historical events', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hourly-v3-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'hourly.db');
+  const store = openDatabase(path);
+  const owner = store.bootstrapAdmin('Owner', { pin: '111111' });
+  store.addRoom('302', 'double', owner.id);
+  const stay = store.createStay({ ...openStay, time_out: '2026-12-16T18:30:00.000Z' }, owner.id);
+  store.close();
+  const raw = new DatabaseSync(path);
+  try {
+    // Remove only the columns and creation-audit keys that version 3 would not have written.
+    const newStayFields = ['pricing_mode', 'nights', 'early_hours', 'late_hours', 'override_nightly', 'override_early_hour', 'override_late_hour'];
+    const row = raw.prepare('select id, changes from stay_events where stay_id = ?').get(stay.id);
+    const changes = JSON.parse(row.changes);
+    for (const field of newStayFields) delete changes[field];
+    raw.exec('drop trigger stay_events_no_update;');
+    raw.prepare('update stay_events set changes = ? where id = ?').run(JSON.stringify(changes), row.id);
+    raw.exec(`create trigger stay_events_no_update before update on stay_events
+      begin select raise(abort, 'The audit log is append-only.'); end;`);
+    for (const field of newStayFields) raw.exec(`alter table stays drop column ${field};`);
+    for (const field of ['pricing_mode', 'nightly', 'early_hour', 'late_hour']) raw.exec(`alter table rates drop column ${field};`);
+    raw.exec('pragma user_version = 3;');
+  } finally {
+    raw.close();
+  }
+  const upgraded = openDatabase(path);
+  try {
+    const saved = upgraded.getStay(stay.id);
+    assert.deepEqual(saved, stay);
+    assert.equal(Object.hasOwn(upgraded.stayHistory(stay.id)[0].changes, 'pricing_mode'), false);
+    const copy = readdirSync(dir).find((name) => name.startsWith('hourly.db.before-v4-'));
+    assert.ok(copy);
+    const backup = new DatabaseSync(join(dir, copy), { readOnly: true });
+    try {
+      assert.equal(backup.prepare('pragma user_version').get().user_version, 3);
+    } finally {
+      backup.close();
+    }
+  } finally {
+    upgraded.close();
+  }
 });
 
 test('replay marks inconsistent historical fields unavailable rather than guessing', (t) => {

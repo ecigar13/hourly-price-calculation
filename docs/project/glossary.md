@@ -13,15 +13,15 @@ Use the **canonical term** in docs, comments, commit messages, and new UI text. 
 | Room type | Rate category of a room: `single` or `double` (R1). | `room_type` | "Single room" / "Double room" | room category |
 | Check-in | Start of a stay. | `time_in` (UTC ISO text) | "Check-in (Vietnam time)", **Now** | arrival, time in |
 | Check-out | End of a stay. | `time_out` (UTC ISO text, nullable) | "Checkout (Vietnam time)", **Now** | departure, time out |
-| Hourly rate | Pricing by billed hours (the only pricing model). | `priceStay()` | — | day-use, short stay |
-| Rate | One row of the rate history: one-hour, first-hour and additional-hour amounts for a room type, effective from a time (R12). | `rates` table; `rateAt()`; `rate_id` on stays | **Rates** | price, hourly rate, rate card |
+| Hourly rate | Pricing by billed hours. | `pricing_mode = 'hourly'` | **Stays** | day-use, short stay |
+| Rate | One row of the rate history for a pricing mode and room type, effective from a time (R12, R19). | `rates` table; `rateAt()`; `rate_id` on stays | **Rates** | price, rate card |
 | Rate history | All rates ever saved; append-only. | `rates` | "Rate history" | price changes |
 | One-hour rate | Charge when billed hours = 1. | `one_hour` | "Stay of 1 hour" | single-hour price |
 | First-hour rate | First-hour charge when billed hours ≥ 2. | `first_hour` | "First hour of a longer stay" | base rate |
 | Additional-hour rate | Charge per billed hour after the first. | `additional_hour` | "Each additional hour" | extra-hour rate |
 | Grace period | Leftover minutes not billed (14 minutes, strict `>`) (R2). | `graceMinutes` | — | adjust time, tolerance, free minutes |
 | Billed hours | Hours charged after the grace period (R2). | `hours` (JS), `billed_hours` (DB) | "Billed hours" | total hours |
-| Room charge | Price of billed hours (R3). | `roomPrice` (JS), `room_price` (DB) | "Room charge" | room price |
+| Room charge | Price of billed hours or nights plus early and late hours (R3, R18). | `roomPrice` (JS), `room_price` (DB) | "Room charge" | room price |
 | Incidentals | Extra charges added to a stay: drinks, minibar, surcharges (R4). | `surcharge` (integer VND) | "Drinks / surcharges (VND)" | extras, drinks, surcharge |
 | Agreed total | Total entered by staff instead of the calculated total, with a reason (R13). | `adjusted_total`, `adjustment_reason` | **Adjust price**, "Agreed total", "Reason" | discount, override, price adjustment |
 | Folio total | Amount to collect: room charge + incidentals, or the agreed total (R4, R13). | `total` (JS), `total_price` (DB) | "Total" | total, bill, grand total |
@@ -42,8 +42,9 @@ Use the **canonical term** in docs, comments, commit messages, and new UI text. 
 | Support file | Text file with app version, counts and recent log lines for the developer. | `GET /api/support`; `log.mjs` | **Support**, **Download support file** | diagnostics, logs |
 | Error ID | Code like `E-20261216-A1B2C3` shown with unexpected errors and written to the log. | `logger.error()` | "error E-…" | error number |
 | Language | Vietnamese (`vi`) or English (`en`) UI text. | `public/i18n.mjs`; `localStorage` `lang` | "Tiếng Việt" / "English" | translation, i18n |
-| Overnight rate | Not implemented (U1, U2). | — | — | night rate, weekend rate |
-| Check-in/check-out cutoff | Not implemented (U3). | — | — | noon rule |
+| Night rate | Noon-to-noon pricing, with a price per night and independently priced early and late hours. | `pricing_mode = 'night'`; `nightly`, `early_hour`, `late_hour` | **Night Rate** | overnight rate |
+| Check-in/check-out cutoff | 12:00 noon Vietnam time (R18). | `priceStay()` | — | noon rule |
+| Night-rate override | A unit rate entered for a night stay instead of the suggested rate (R20). | `override_nightly`, `override_early_hour`, `override_late_hour` | Nightly, early check-in or late checkout rate | manual rate |
 | Stay log | All stays; the original spreadsheet tab. | `stays` table | **Saved stays** | timesheet |
 | VND | Currency; integer amounts only. | `Intl.NumberFormat(localeFor(lang), { style: 'currency', currency: 'VND' })` in `public/app.mjs` | Formatted as currency | dong |
 

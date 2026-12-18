@@ -10,7 +10,7 @@ A free, open-source app for a small hotel's front desk on one Windows PC. Staff 
 
 Windows may warn that the app is from an unknown publisher until the release is code-signed: choose **More info** → **Run anyway**.
 
-Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v3-….db`). There is no automatic backup; copy that folder if you want one. See [Where the data is stored](#where-the-data-is-stored).
+Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v4-….db` for the night-rate upgrade). There is no automatic backup; copy that folder if you want one. See [Where the data is stored](#where-the-data-is-stored).
 
 ## Where the data is stored
 
@@ -23,7 +23,7 @@ When the app starts, `main.mjs` chooses the database file in this order and prin
 The same folder also holds:
 
 - `hourly.db-wal` and `hourly.db-shm`: SQLite working files. Recent changes may still be in the `-wal` file, so to copy the data, stop the app and copy all `hourly.db*` files together.
-- `hourly.db.before-v3-<time>.db`: the automatic copy made before a database upgrade.
+- `hourly.db.before-v4-<time>.db`: the automatic copy made before upgrading to database version 4.
 - `logs\`: daily log files (`app-YYYY-MM-DD.log`, kept 14 days).
 
 The manager's support file (**Support** → **Download support file**) also shows the data file and logs folder.
@@ -45,7 +45,7 @@ Then the manager:
 - **Hotel:** enters the hotel name and address (shown at the top of the app and in every report).
 - **Room list:** adds each room with its type (single or double). Rooms cannot be renamed or deleted; mark a room as not in use instead.
 - **Employees:** adds each employee with their own 6-digit PIN, resets PINs, disables or re-enables employees.
-- **Rates:** checks the hourly rates and changes them when needed.
+- **Rates:** sets hourly and night rates separately for single and double rooms. Before staff use **Night Rate**, enter the nightly price, early check-in hourly fee, and late checkout hourly fee for each room type. All three are blank until configured; enter 0 for no charge.
 
 Manager access ends after 5 minutes; employee access after 10 hours. Only one person is signed in at a time, so sign out at every handover. Five wrong PINs or codes lock that name for 5 minutes.
 
@@ -55,7 +55,8 @@ Manager access ends after 5 minutes; employee access after 10 hours. Only one pe
 - **Check in:** tap a vacant room. Check-in is filled with the current time; add drinks or notes and choose **Save stay**. A blank checkout keeps the stay open.
 - **Check out:** tap the occupied room. Checkout is filled with the current time; check the total and choose **Save stay**.
 - **Adjust price:** if the agreed total differs from the calculated total, open **Adjust price** on a checked-out stay and enter the agreed total and a reason.
-- **Stays** lists all saved stays; choose **Edit** to correct one. All staff share the same stays.
+- **Stays** lists hourly stays; **Night Rate** creates and lists night stays. Choose **Edit** to correct a record. All staff share both lists. An occupied room tile opens the checkout on the stay's pricing tab.
+- Once both times are entered on **Night Rate**, the app fills the nightly, early and late rates. Staff can edit any of them (clear a field to restore the suggestion). Saving flags any rate override for the manager with the field name, suggested rate and saved rate. Unsaved changes do not create audit entries.
 - **Report:** choose **From** and **To** (Vietnam time), or **Today**, then **Download CSV**. The file lists every stay checked out in that period with prices, notes, who checked it in and who last edited it, then totals. It opens in Excel and uses the language currently chosen.
 - **Tiếng Việt / English** in the top corner switches the language.
 
@@ -80,7 +81,9 @@ Starting rates (the manager can change them on **Rates**):
 | Single | 100,000 VND | 100,000 VND | 30,000 VND |
 | Double | 130,000 VND | 130,000 VND | 40,000 VND |
 
-For example, 1h 14m in a single room is 100,000 VND; 1h 15m is 130,000 VND before extras. A new rate applies to stays checked in after it is saved; stays checked in earlier keep their rate, even when edited later. The room type comes from the room list. A blank checkout keeps the stay open without a total, and reversed times are rejected. Stays that cross midnight are priced hourly; the overnight notes in the old spreadsheet had no rates and are not used.
+For example, 1h 14m in a single room is 100,000 VND; 1h 15m is 130,000 VND before extras. Hourly stays continue to be priced hourly even across midnight. Rates are selected by room type and check-in time; later rate changes do not affect earlier check-ins. If a night stay is backdated before the first night rate, the earliest configured rate is used. A blank checkout keeps the stay open without a total, and reversed times are rejected.
+
+**Night Rate** uses noon-to-noon in Vietnam time and charges at least one night. Each additional calendar day between check-in and checkout adds a night. Arrival before noon on the check-in date and departure after the included final noon are charged separately, rounding each partial hour up. An 11:30 check-in and a 13:15 checkout the next day add one early hour and two late hours at the configured fees. Reports include both pricing modes.
 
 ## Protecting the data
 

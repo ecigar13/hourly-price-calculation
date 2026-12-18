@@ -109,6 +109,7 @@
         <nav id="tabs" role="tablist">
           <button type="button" role="tab" data-tab="rooms" data-i18n="tab.rooms"></button>
           <button type="button" role="tab" data-tab="stays" data-i18n="tab.stays"></button>
+          <button type="button" role="tab" data-tab="night" data-i18n="tab.night"></button>
           <button type="button" role="tab" data-tab="report" data-i18n="tab.report"></button>
           <button type="button" role="tab" data-tab="flags" data-admin><span data-i18n="tab.flags"></span> <span id="flag-count" class="badge" hidden></span></button>
           <button type="button" role="tab" data-tab="rates" data-admin data-i18n="tab.rates"></button>
@@ -148,6 +149,14 @@
                     <button type="button" id="check-out-now" class="secondary" data-i18n="btn.now"></button>
                   </div>
                 </div>
+                <div id="night-prices" hidden>
+                  <p class="hint" data-i18n="night.hint"></p>
+                  <div class="row">
+                    <label><span data-i18n="change.nightly"></span> <input id="nightly" type="number" min="0" max="100000000" step="1"></label>
+                    <label><span data-i18n="change.early_hour"></span> <input id="early_hour" type="number" min="0" max="100000000" step="1"></label>
+                    <label><span data-i18n="change.late_hour"></span> <input id="late_hour" type="number" min="0" max="100000000" step="1"></label>
+                  </div>
+                </div>
                 <label><span data-i18n="field.surcharge"></span> <input id="surcharge" type="number" min="0" max="2147483647" step="1" placeholder="0"></label>
                 <label><span data-i18n="field.notes"></span> <textarea id="notes" maxlength="500" rows="2"></textarea></label>
                 <details id="adjust">
@@ -175,7 +184,10 @@
             <section aria-labelledby="price-title">
               <h2 id="price-title" data-i18n="price.total"></h2>
               <dl aria-live="polite">
-                <div><dt data-i18n="price.hours"></dt><dd id="hours">&mdash;</dd></div>
+                <div id="hours-row"><dt data-i18n="price.hours"></dt><dd id="hours">&mdash;</dd></div>
+                <div id="nights-row" hidden><dt data-i18n="change.nights"></dt><dd id="nights">&mdash;</dd></div>
+                <div id="early-hours-row" hidden><dt data-i18n="change.early_hours"></dt><dd id="early-hours">&mdash;</dd></div>
+                <div id="late-hours-row" hidden><dt data-i18n="change.late_hours"></dt><dd id="late-hours">&mdash;</dd></div>
                 <div><dt data-i18n="price.room"></dt><dd id="room-price">&mdash;</dd></div>
                 <div id="calculated-row" hidden><dt data-i18n="price.calculated"></dt><dd id="calculated">&mdash;</dd></div>
                 <div class="total"><dt data-i18n="price.total"></dt><dd id="total">&mdash;</dd></div>

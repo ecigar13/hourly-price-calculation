@@ -5,6 +5,7 @@ import { arch, platform, release } from 'node:os';
 import { normalizeStaffName, schemaVersion } from './db.mjs';
 import { AppError, isLanguage, translate } from './public/i18n.mjs';
 import { maxSurcharge } from './public/pricing.mjs';
+import { isPricingMode, isRateAmount, nightRateFields } from './public/rates.mjs';
 import {
   hashSecret, legacyPinPattern, newRecoveryCode, newTotpSecret, normalizeRecoveryCode, otpauthUri, pinPattern, verifyTotp,
 } from './auth.mjs';
@@ -59,8 +60,9 @@ async function readJson(req) {
 const isTimestamp = (value) => typeof value === 'string' && timestamp.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 
-// Clients send only editable fields. Room type, rate and prices are always decided by db.mjs.
-export function validateStay({ room, time_in, time_out, surcharge, notes, adjusted_total = null, adjustment_reason = '' }) {
+// The store selects the default rate and computes prices, including any explicit overrides.
+export function validateStay({ room, time_in, time_out, surcharge, notes, adjusted_total = null, adjustment_reason = '',
+  pricing_mode, ...fields }) {
   if (typeof room !== 'string' || !room.trim() || [...room.trim()].length > 30) throw new AppError('ROOM_REQUIRED');
   if (typeof notes !== 'string' || [...notes].length > 500) throw new AppError('NOTES_TOO_LONG');
   if (!isTimestamp(time_in) || (time_out !== null && !isTimestamp(time_out))) throw new AppError('BAD_TIMES');
@@ -74,13 +76,26 @@ export function validateStay({ room, time_in, time_out, surcharge, notes, adjust
     if (!reason) throw new AppError('ADJUST_NEEDS_REASON');
     if (time_out === null) throw new AppError('ADJUST_NEEDS_CHECKOUT');
   }
-  return {
+  if (pricing_mode !== undefined && !isPricingMode(pricing_mode)) throw new AppError('BAD_PRICING_MODE');
+  const stay = {
     room: room.trim(), time_in, time_out, surcharge, notes, adjusted_total,
     adjustment_reason: adjusted_total === null ? '' : reason,
   };
+  if (pricing_mode !== undefined) stay.pricing_mode = pricing_mode;
+  for (const field of nightRateFields) {
+    const key = `override_${field}`;
+    if (!Object.hasOwn(fields, key)) continue;
+    const value = fields[key];
+    if (value !== null && !isRateAmount(value)) throw new AppError('BAD_RATE');
+    if (value !== null && time_out === null) throw new AppError('ADJUST_NEEDS_CHECKOUT');
+    stay[key] = value;
+  }
+  return stay;
 }
 
 const vietnamTime = (iso) => iso && new Date(Date.parse(iso) + 7 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+const nightReportFields = ['pricing_mode', 'nights', 'early_hours', 'late_hours'];
+const overrideReportFields = nightRateFields.map((field) => `override_${field}`);
 
 function csvCell(value) {
   let text = value === null || value === undefined ? '' : String(value);
@@ -104,10 +119,11 @@ export function reportCsv({ stays, openStays, versions }, { from, to, exportedBy
     [t('field.room'), t('field.roomType'), t('field.checkIn'), t('field.checkOut'), t('field.billedHours'),
       t('report.roomCharge'), t('report.surcharges'), t('report.adjustedTotal'), t('report.adjustReason'),
       t('report.total'), t('field.notes'), t('report.checkedInBy'), t('report.lastEditedBy'), t('report.lastEditedAt'),
-      t('report.stayId'), t('report.rateId')],
+      t('report.stayId'), t('report.rateId'), ...nightReportFields.map((field) => t(`change.${field}`))],
     ...stays.map((stay) => [stay.room, t(`roomType.${stay.room_type}`), vietnamTime(stay.time_in), vietnamTime(stay.time_out),
       stay.billed_hours, stay.room_price, stay.surcharge, stay.adjusted_total, stay.adjustment_reason, stay.total_price,
-      stay.notes, stay.created_by, stay.updated_by, vietnamTime(stay.updated_at), stay.id, stay.rate_id]),
+      stay.notes, stay.created_by, stay.updated_by, vietnamTime(stay.updated_at), stay.id, stay.rate_id,
+      t(`pricingMode.${stay.pricing_mode ?? 'hourly'}`), stay.nights, stay.early_hours, stay.late_hours]),
     [],
     [t('report.staysCheckedOut'), stays.length],
     [t('report.roomCharges'), sum('room_price')],
@@ -130,6 +146,7 @@ function changeReportRows(versions, lang) {
     if (raw === null || raw === '') return '';
     if (field === 'time_in' || field === 'time_out') return vietnamTime(raw);
     if (field === 'room_type') return t(`roomType.${raw}`);
+    if (field === 'pricing_mode') return t(`pricingMode.${raw}`);
     if (field === 'updated_at') return vietnamTime(raw);
     return raw;
   };
@@ -143,7 +160,8 @@ function changeReportRows(versions, lang) {
       t('field.checkIn'), t('field.checkOut'), t('field.billedHours'), t('report.roomCharge'), t('report.surcharges'),
       t('report.adjustedTotal'), t('report.adjustReason'), t('report.total'), t('field.notes'), t('report.checkedInBy'),
       t('report.lastEditedBy'), t('report.lastEditedAt'), t('report.rateId'), t('report.recordedBy'), t('report.recordedAt'),
-      t('report.flagged'), t('report.riskReasons'), t('report.reviewedBy'), t('report.historyGap')],
+      t('report.flagged'), t('report.riskReasons'), t('report.reviewedBy'), t('report.historyGap'),
+      ...[...nightReportFields, ...overrideReportFields].map((field) => t(`change.${field}`))],
     ...versions.map((event) => [
       event.id ?? t('report.unavailable'), event.version === 0 ? t('report.original') : t('report.versionNumber', { number: event.version }),
       event.stay_id, ...fields.map((field) => value(event.state, field)), value(event.state, 'rate_id'),
@@ -151,6 +169,7 @@ function changeReportRows(versions, lang) {
       event.flagged === null ? t('report.unavailable') : t(!event.flagged ? 'value.no' : event.risk === 'high' ? 'flags.high' : 'value.yes'),
       event.reasons.map((reason) => t(`reason.${reason}`)).join('; '), event.reviewed_by ?? '',
       t(event.gap ? 'value.yes' : 'value.no'),
+      ...[...nightReportFields, ...overrideReportFields].map((field) => value(event.state, field)),
     ]),
     [],
     [t('report.edits'), versions.filter((event) => event.action === 'updated').length],
@@ -426,11 +445,15 @@ export function buildServer({ store, clock = () => Date.now(), logger = createLo
         const body = post ? await readJson(req) : null;
         if (body) {
           const { staff } = requireAdmin(req);
-          const { room_type, one_hour, first_hour, additional_hour, reason } = body;
-          store.setRate(room_type, { one_hour, first_hour, additional_hour }, reason, staff.id);
+          const { room_type, reason, pricing_mode = 'hourly' } = body;
+          store.setRate(room_type, body, reason, staff.id, 'ui', pricing_mode);
         } else if (req.method === 'GET') authenticate(req);
         else throw new AppError('METHOD');
-        send(200, { rates: store.listRates(), current: store.currentRates() });
+        const history = store.listRates();
+        send(200, {
+          rates: history.filter((rate) => rate.pricing_mode === 'hourly'), current: store.currentRates(),
+          night_rates: history.filter((rate) => rate.pricing_mode === 'night'), current_night: store.currentRates('night'),
+        });
         return;
       }
       if (path === '/api/hotel') {
