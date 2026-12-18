@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { hashSecret, legacyPinPattern, normalizeRecoveryCode, pinPattern, secretMatches } from './auth.mjs';
 import { AppError } from './public/i18n.mjs';
-import { defaultRates, isRoomType, maxRate, priceStay, rateAt, roomTypes } from './public/pricing.mjs';
+import { priceStay } from './public/pricing.mjs';
+import { defaultRates, isRoomType, isValidRate, rateAt, rateFields, roomTypes } from './public/rates.mjs';
 
 export const schemaVersion = 3;
 export const defaultDatabasePath = fileURLToPath(new URL('./data/hourly.db', import.meta.url));
 const auditedFields = ['room', 'room_type', 'time_in', 'time_out', 'surcharge', 'notes',
-  'adjusted_total', 'adjustment_reason', 'billed_hours', 'room_price', 'total_price'];
+  'adjusted_total', 'adjustment_reason', 'rate_id', 'billed_hours', 'room_price', 'total_price'];
 const lateEditMs = 24 * 3_600_000;
 
 const schemaV1 = `
@@ -327,15 +328,15 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     // An edit that keeps the room keeps the room type the stay was saved with.
     const room_type = sameRoom ? previous.room_type : room.room_type;
     const rate = rateAt(allRates(), room_type, data.time_in);
-    const price = priceStay(data.time_in, data.time_out, rate, data.surcharge);
     const adjusted = data.adjusted_total ?? null;
+    const price = priceStay(data.time_in, data.time_out, rate, data.surcharge, adjusted);
     if (adjusted !== null && !price) throw new AppError('ADJUST_NEEDS_CHECKOUT');
     return {
       room: sameRoom ? previous.room : room.number, room_type, time_in: data.time_in, time_out: data.time_out,
       surcharge: data.surcharge, notes: data.notes, adjusted_total: adjusted,
       adjustment_reason: adjusted === null ? '' : data.adjustment_reason, rate_id: rate.id,
       billed_hours: price?.hours ?? null, room_price: price?.roomPrice ?? null,
-      total_price: price ? (adjusted ?? price.total) : null,
+      total_price: price?.total ?? null,
     };
   }
 
@@ -504,16 +505,13 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     },
     setRate(roomType, rate, reason, actorId, source = 'ui') {
       if (!isRoomType(roomType)) throw new AppError('BAD_ROOM_TYPE');
-      const fields = ['one_hour', 'first_hour', 'additional_hour'];
-      if (!fields.every((field) => Number.isInteger(rate?.[field]) && rate[field] >= 0 && rate[field] <= maxRate)) {
-        throw new AppError('BAD_RATE');
-      }
+      if (!isValidRate(rate)) throw new AppError('BAD_RATE');
       const note = typeof reason === 'string' ? reason.trim() : '';
       if (!plainText(note, 200)) throw new AppError('BAD_REASON');
       return transaction(() => {
         const at = now().toISOString();
         const current = rateAt(allRates(), roomType, at);
-        const changes = Object.fromEntries(fields.filter((field) => current[field] !== rate[field])
+        const changes = Object.fromEntries(rateFields.filter((field) => current[field] !== rate[field])
           .map((field) => [field, { from: current[field], to: rate[field] }]));
         if (!Object.keys(changes).length) throw new AppError('RATE_UNCHANGED');
         statements.addRate.run(roomType, rate.one_hour, rate.first_hour, rate.additional_hour, at, actorId, at, note);
@@ -574,6 +572,8 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
         const routineCheckout = previous.time_out === null && next.time_out !== null &&
           Object.keys(changes).every((field) => ['time_out', 'billed_hours', 'room_price', 'total_price'].includes(field));
         const reasons = riskReasons(previous, next, changes, iso(at));
+        // Anchor the rate on older histories where it was not previously audited.
+        if (!changes.rate_id) changes.rate_id = { from: previous.rate_id, to: next.rate_id };
         statements.insertEvent.run(id, staffId, 'updated', JSON.stringify(changes), iso(at), source,
           routineCheckout ? 0 : 1, reasons.length ? 'high' : 'normal', JSON.stringify(reasons));
         return plain(statements.stay.get(id));
@@ -609,6 +609,38 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
 
     report(from, to) {
       return { stays: statements.report.all(from, to).map(plain), openStays: statements.openCount.get().count };
+    },
+    reportHistory(stays) {
+      const edits = [];
+      for (const stay of stays) {
+        let current = {};
+        for (const row of statements.events.all(stay.id)) {
+          const changes = JSON.parse(row.changes);
+          if (row.action === 'created') {
+            for (const [field, change] of Object.entries(changes)) current[field] = change.to;
+            current.created_by = row.staff;
+            current.updated_by = row.staff;
+            current.updated_at = row.at;
+            continue;
+          }
+          const gap = Object.entries(changes).some(([field, change]) =>
+            Object.hasOwn(current, field) && current[field] !== change.from);
+          const before = gap ? {} : { ...current };
+          if (gap && Object.hasOwn(current, 'created_by')) before.created_by = current.created_by;
+          for (const [field, change] of Object.entries(changes)) {
+            before[field] = change.from;
+          }
+          current = { ...before };
+          for (const [field, change] of Object.entries(changes)) current[field] = change.to;
+          current.updated_by = row.staff;
+          current.updated_at = row.at;
+          edits.push({
+            ...row, stay_id: stay.id, before, after: { ...current }, gap,
+            flagged: row.flagged === 1, reasons: JSON.parse(row.reasons),
+          });
+        }
+      }
+      return edits.sort((a, b) => a.id - b.id);
     },
   };
 }

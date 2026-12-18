@@ -24,7 +24,7 @@ Understand the repository from the docs first; read code only for the files you 
 1. `docs/project/hotel-room-rates.md` — authoritative business rules with stable IDs (R* rules, U* unimplemented items, D* differences from the spreadsheet, L* limitations), exact formulas, boundary cases, and decision rules. Terms and identifiers are in `docs/project/glossary.md`; use those canonical English terms in docs, comments, and UI text.
 2. `docs/architecture/overview.md` — components, request/data flow, trust boundaries, and a map of every source file.
 3. The scoped instruction for the area you touch (in `.github/instructions/`, matched by `applyTo`):
-   - Pricing rules (`public/pricing.mjs`, pricing in `db.mjs`) → `pricing.instructions.md`
+   - Rates and pricing (`public/rates.mjs`, `public/pricing.mjs`, pricing in `db.mjs`) → `pricing.instructions.md`
    - Local server/API (`server.mjs`) → `local-server.instructions.md`
    - Browser UI and languages (`public/`) → `browser-ui.instructions.md`
    - Database, audit log, and staff (`db.mjs`, `staff.mjs`) → `database.instructions.md`

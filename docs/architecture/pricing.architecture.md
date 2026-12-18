@@ -12,7 +12,7 @@ The pricing rules, where they came from, and where they are implemented. Governe
 6. The **room type** comes from the `rooms` table, which the manager edits. Existing stays keep their saved room type while their room is unchanged (R1).
 7. The **rate** is the latest row of the `rates` history for that room type whose `effective_from` is at or before check-in (`rateAt()`). The manager adds rates on the **Rates** tab; a new rate is effective from the moment it is saved, so it never changes stays that were checked in earlier, even when they are edited later (R12).
 
-Starting rate card (from `BangGia`, seeded as `defaultRates` effective 1970-01-01):
+Starting rate card (from `BangGia`, seeded from `defaultRates` in `public/rates.mjs` effective 1970-01-01):
 
 | BangGia cell | Meaning | Value |
 | --- | --- | ---: |
@@ -26,13 +26,14 @@ Examples (single room, starting rates): 1h 14m → 100,000; 1h 15m → 130,000; 
 
 ## Where it is implemented
 
-There is one implementation in `public/pricing.mjs`: `rateAt()` selects the rate and `priceStay(timeIn, timeOut, rate, surcharge)` calculates the charge. Errors are `AppError`s with codes (`BAD_RATE`, `BAD_SURCHARGE`, `BAD_CHECKIN`, `BAD_CHECKOUT`, `CHECKOUT_BEFORE_CHECKIN`) translated by `public/i18n.mjs`.
+- `public/rates.mjs` defines the starting rate card and validates rates. `rateAt()` selects a rate from the supplied history; if check-in predates the first entry for a room type, it uses that earliest rate. To change live rates, use the app's **Rates** tab; to change only the starting rates for a new rate history, edit `defaultRates`.
+- `public/pricing.mjs` owns the billing formula. `priceStay(timeIn, timeOut, rate, surcharge, agreedTotal)` takes a selected rate and an optional agreed total and returns billed hours, room charge, the calculated total before adjustment, and the final total. The same function powers the preview and saves; change the formula here rather than in the UI, API or SQL. Errors are `AppError`s with codes (`BAD_RATE`, `BAD_SURCHARGE`, `BAD_CHECKIN`, `BAD_CHECKOUT`, `CHECKOUT_BEFORE_CHECKIN`) translated by `public/i18n.mjs`.
 
 | Caller | Used for |
 | --- | --- |
 | `public/app.mjs` | Show the read-only room type and preview the price with the rates from `GET /api/rates`. |
 | `server.mjs` → `validateStay()` | Shape checks (times, incidentals, agreed total, reason). |
-| `db.mjs` → `createStay()` / `updateStay()` | Resolve the room type from `rooms`, the rate with `rateAt()`, and store `rate_id`, `billed_hours`, `room_price`, `total_price`. Clients send neither room type, rate nor prices. |
+| `db.mjs` → `createStay()` / `updateStay()` | Resolve the room type from `rooms`, select the rate with `rateAt()`, and store `rate_id`, `billed_hours`, `room_price`, `total_price`. Clients send neither room type, rate nor calculated prices. |
 | `db.mjs` → `setRate()` | Append a rate effective now; the change is recorded in `admin_events` as high risk. |
 
 Saved prices are stored, not recomputed on read. Editing a stay reprices it with the rate in force at its check-in time, so a later rate change does not alter it.

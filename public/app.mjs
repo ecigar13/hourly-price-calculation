@@ -1,5 +1,6 @@
 import { localeFor, pickLanguage, translate } from './i18n.mjs';
-import { priceStay, rateAt, roomTypes } from './pricing.mjs';
+import { priceStay } from './pricing.mjs';
+import { maxRate, rateAt, roomTypes } from './rates.mjs';
 
 const byId = (id) => document.getElementById(id);
 const views = ['setup', 'enroll', 'sign-in', 'recover', 'pin-change', 'workspace'];
@@ -556,6 +557,7 @@ function roomTypeOf(number) {
 function preview() {
   const data = draft();
   const type = data.room ? roomTypeOf(data.room) : null;
+  const agreedTotal = data.adjusted_total !== null && data.adjusted_total >= 0 ? data.adjusted_total : null;
   byId('room-type').textContent = type ? t(`roomType.${type}`) : '—';
   let result = null;
   let message = '';
@@ -563,18 +565,17 @@ function preview() {
   else if (!data.time_in) message = t('price.enterTimes');
   else {
     try {
-      result = priceStay(data.time_in, data.time_out, rateAt(rates, type, data.time_in), data.surcharge);
+      result = priceStay(data.time_in, data.time_out, rateAt(rates, type, data.time_in), data.surcharge, agreedTotal);
       if (!result) message = t('price.open');
     } catch (error) {
       message = errorText(error);
     }
   }
-  const adjusted = result && data.adjusted_total !== null && data.adjusted_total >= 0;
   byId('hours').textContent = result ? result.hours : '—';
   byId('room-price').textContent = result ? vnd.format(result.roomPrice) : '—';
-  byId('calculated-row').hidden = !adjusted;
-  byId('calculated').textContent = result ? vnd.format(result.total) : '—';
-  byId('total').textContent = result ? vnd.format(adjusted ? data.adjusted_total : result.total) : '—';
+  byId('calculated-row').hidden = !result || agreedTotal === null;
+  byId('calculated').textContent = result ? vnd.format(result.calculatedTotal) : '—';
+  byId('total').textContent = result ? vnd.format(result.total) : '—';
   byId('price-status').textContent = message;
 }
 
@@ -608,6 +609,7 @@ function showStay(stay) {
 function changeList(changes, created) {
   const list = element('ul');
   for (const [field, { from, to }] of Object.entries(changes)) {
+    if (!created && from === to) continue;
     if (created && (to === null || to === '')) continue;
     const label = t(`change.${field}`);
     list.append(element('li', { text: created ? `${label}: ${formatValue(field, to)}` : `${label}: ${formatValue(field, from)} → ${formatValue(field, to)}` }));
@@ -708,18 +710,25 @@ function setReportToday() {
 }
 
 byId('report-today').addEventListener('click', setReportToday);
-byId('report-form').addEventListener('submit', (event) => {
-  event.preventDefault();
+
+function reportRange() {
   const from = toUtc(byId('report-from').value);
   const to = toUtc(byId('report-to').value);
   if (!from || !to || to <= from) {
     byId('report-status').textContent = t('error.BAD_REPORT_RANGE');
-    return;
+    return null;
   }
+  const label = `${byId('report-from').value.replaceAll(':', '')}_to_${byId('report-to').value.replaceAll(':', '')}`;
+  return { query: new URLSearchParams({ from, to, lang }), label };
+}
+
+byId('report-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const range = reportRange();
+  if (!range) return;
   void run('report-status', async () => {
-    const response = await request(`/api/report?${new URLSearchParams({ from, to, lang })}`);
-    const name = `stay-report_${byId('report-from').value.replaceAll(':', '')}_to_${byId('report-to').value.replaceAll(':', '')}.csv`;
-    download(await response.blob(), name);
+    const response = await request(`/api/report?${range.query}`);
+    download(await response.blob(), `stay-report_${range.label}.csv`);
     return t('report.downloaded');
   });
 });
@@ -808,7 +817,7 @@ function renderRates() {
     const form = element('form', { className: 'card' }, element('h3', { text: t(`roomType.${type}`) }));
     const inputs = {};
     for (const [field, key] of [['one_hour', 'field.oneHour'], ['first_hour', 'field.firstHour'], ['additional_hour', 'field.additionalHour']]) {
-      inputs[field] = element('input', { attrs: { type: 'number', min: '0', max: '100000000', step: '1', required: '' } });
+      inputs[field] = element('input', { attrs: { type: 'number', min: '0', max: String(maxRate), step: '1', required: '' } });
       inputs[field].value = current[field] ?? '';
       form.append(element('label', {}, element('span', { text: t(key) }), ' ', inputs[field]));
     }

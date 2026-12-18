@@ -8,7 +8,7 @@ import test from 'node:test';
 import { hashSecret, newRecoveryCode, newTotpSecret, normalizeRecoveryCode, totpCode, totpStep } from '../auth.mjs';
 import { openDatabase } from '../db.mjs';
 import { createLogger } from '../log.mjs';
-import { buildServer } from '../server.mjs';
+import { buildServer, reportCsv } from '../server.mjs';
 
 const openStay = { room: '302', time_in: '2026-12-16T16:30:00.000Z', time_out: null, surcharge: 10000, notes: 'Drinks' };
 const json = { 'Content-Type': 'application/json' };
@@ -51,6 +51,14 @@ async function start(t, { now = startTime } = {}) {
   };
   return { ...api, store, clock, secret, recovery, code, employee, manager };
 }
+
+test('the browser can load the shared rates module as JavaScript before sign-in', async (t) => {
+  const { base } = await listen(t, openDatabase(':memory:'), { now: startTime });
+  const response = await fetch(`${base}/rates.mjs`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/javascript\b/);
+  assert.match(await response.text(), /export function rateAt\(/);
+});
 
 test('first run: the manager account is created only after the authenticator and recovery code steps', async (t) => {
   const clock = { now: startTime };
@@ -165,6 +173,50 @@ test('rooms come from the list, two open stays in one room are refused, and room
   const checkout = await call(`/api/stays/${created.body.id}`, { method: 'PATCH', headers: minh, body: { ...openStay, time_out: '2026-12-16T18:45:00.000Z' } });
   assert.deepEqual([checkout.body.total_price, checkout.body.created_by, checkout.body.updated_by], [220000, 'Lan', 'Minh']);
   assert.equal((await call('/api/rooms', { headers: minh })).body[2].stay, null);
+});
+
+test('manager reports pair each included stay edit with its revenue row in the selected language', async (t) => {
+  const { call, employee, manager, store } = await start(t);
+  const lan = await employee('Lan', '123456');
+  const { id } = (await call('/api/stays', { method: 'POST', headers: lan, body: openStay })).body;
+  const checkout = { ...openStay, time_out: '2026-12-16T19:30:00.000Z' };
+  await call(`/api/stays/${id}`, { method: 'PATCH', headers: lan, body: checkout });
+  await call(`/api/stays/${id}`, { method: 'PATCH', headers: lan, body: {
+    ...checkout, time_out: '2026-12-16T18:30:00.000Z', surcharge: 5000, notes: '=unsafe',
+  } });
+  const outside = { ...openStay, room: '101', time_out: '2026-12-18T18:00:00.000Z' };
+  const other = (await call('/api/stays', { method: 'POST', headers: lan, body: outside })).body;
+  await call(`/api/stays/${other.id}`, { method: 'PATCH', headers: lan, body: { ...outside, notes: 'Excluded edit' } });
+  const query = new URLSearchParams({ from: '2026-12-16T18:15:00.000Z', to: '2026-12-16T19:00:00.000Z', lang: 'en' });
+  const staffCsv = (await call(`/api/report?${query}`, { headers: lan })).body;
+  assert.ok(!staffCsv.includes('Change report'), 'staff cannot see audit history');
+  assert.equal((await call(`/api/report/changes?${query}`, { headers: lan })).status, 403);
+
+  const owner = await manager();
+  const csv = (await call(`/api/report?${query}`, { headers: owner })).body;
+  assert.match(csv, /^\uFEFFStay report\r\n/);
+  assert.ok(csv.includes(id));
+  assert.ok(!csv.includes(other.id), 'edits and revenue for out-of-period stays are excluded');
+  const rows = csv.split('\r\n');
+  const changeRows = rows.filter((row) => /^\d+,(Before|After),/.test(row)).map((row) => row.split(','));
+  assert.equal(changeRows.length, 4);
+  assert.deepEqual(changeRows.map((row) => row[1]), ['Before', 'After', 'Before', 'After']);
+  assert.ok(changeRows.every((row) => row[2] === id));
+  assert.deepEqual([changeRows[2][6], changeRows[3][6]], ['2026-12-17 02:30:00', '2026-12-17 01:30:00']);
+  assert.deepEqual([changeRows[2][8], changeRows[3][8]], ['210000', '170000']);
+  assert.deepEqual([changeRows[2][9], changeRows[3][9]], ['10000', '5000']);
+  assert.deepEqual([changeRows[2][12], changeRows[3][12]], ['220000', '175000']);
+  assert.equal(changeRows[3][13], "'=unsafe", 'formula-like audit values are escaped');
+  assert.ok(changeRows.every((row) => row[17] !== 'Unavailable'), 'new histories include the rate ID');
+  assert.match(csv, /\r\nEdits,2\r\nFlagged edits,1\r\n$/);
+  const vi = new URLSearchParams(query);
+  vi.set('lang', 'vi');
+  const translated = (await call(`/api/report?${vi}`, { headers: owner })).body;
+  assert.ok(translated.startsWith('\uFEFFBáo cáo lượt ở'));
+  assert.match(translated, /\r\nBáo cáo thay đổi\r\n/);
+  assert.match(translated, /,Trước,/);
+  assert.match(translated, /,Sau,/);
+  assert.ok(store.stayHistory(id).every((event) => Object.hasOwn(event.changes, 'rate_id')));
 });
 
 test('every edit after checkout is logged silently and flagged for the manager with risk reasons', async (t) => {
@@ -380,6 +432,18 @@ test('upgrading a version 2 database keeps every record, backs it up first, and 
   assert.ok(stay.rate_id);
   assert.equal(store.stayHistory(stay.id)[0].flagged, false);
   assert.equal(store.flags().items.length, 0);
+  const changedStay = store.updateStay(stay.id, {
+    room: stay.room, time_in: stay.time_in, time_out: stay.time_out, surcharge: stay.surcharge, notes: 'new',
+  }, store.verifyStaff('Lan', '1234').id);
+  const legacyEdit = store.reportHistory([changedStay])[0];
+  assert.equal(legacyEdit.before.notes, 'old');
+  assert.equal(legacyEdit.before.rate_id, stay.rate_id);
+  assert.equal(Object.hasOwn(legacyEdit.before, 'room'), false, 'fields absent from old events remain unavailable');
+  const legacyReport = { ...store.report('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'), edits: [legacyEdit] };
+  const options = { from: '2026-12-01T00:00:00.000Z', to: '2026-12-02T00:00:00.000Z',
+    exportedBy: 'Boss', exportedAt: '2026-12-02T00:00:00.000Z' };
+  assert.match(reportCsv(legacyReport, { ...options, lang: 'en' }), /,Unavailable,/);
+  assert.match(reportCsv(legacyReport, { ...options, lang: 'vi' }), /,Không có dữ liệu,/);
 
   const clock = { now: startTime };
   const { call } = await listen(t, store, clock);
@@ -397,6 +461,33 @@ test('upgrading a version 2 database keeps every record, backs it up first, and 
   const again = openDatabase(path);
   again.close();
   assert.equal(readdirSync(dir).filter((name) => name.includes('before-v3')).length, 1);
+});
+
+test('replay marks inconsistent historical fields unavailable rather than guessing', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hourly-history-'));
+  const path = join(dir, 'hourly.db');
+  makeVersion2Database(path);
+  const raw = new DatabaseSync(path);
+  raw.prepare('update stay_events set changes = ?').run(JSON.stringify({
+    room: { from: null, to: '101' }, notes: { from: null, to: 'old' },
+  }));
+  raw.prepare('insert into stay_events (stay_id, staff_id, action, changes, at) values (?, ?, ?, ?, ?)').run(
+    '11111111-1111-1111-1111-111111111111', 2, 'updated',
+    JSON.stringify({ room: { from: '103', to: '302' } }), '2026-12-01T04:00:00.000Z',
+  );
+  raw.close();
+  const store = openDatabase(path);
+  try {
+    const [edit] = store.reportHistory(store.report('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z').stays);
+    assert.equal(edit.gap, true);
+    assert.equal(edit.before.room, '103');
+    assert.equal(edit.after.room, '302');
+    assert.equal(Object.hasOwn(edit.before, 'notes'), false);
+    assert.equal(Object.hasOwn(edit.after, 'notes'), false);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the database refuses to change or delete audit records, rates, rooms and stays', (t) => {

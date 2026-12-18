@@ -6,7 +6,7 @@ Audience: AI coding agents. Purpose: the business rules this app implements, sta
 
 Order of authority when sources disagree:
 
-1. `public/pricing.mjs` (`priceStay()`, `rateAt()`, `defaultRates`) and the store in `db.mjs`. `pricing.mjs` is the only pricing implementation; `db.mjs` stores its results on save.
+1. `public/rates.mjs` (`rateAt()`, `defaultRates`), `public/pricing.mjs` (`priceStay()`), and the store in `db.mjs`. The rate card and lookup are separate from the billing formula; `db.mjs` stores the calculated results on save.
 2. This document.
 3. `README.md`, `docs/architecture/pricing.architecture.md`.
 
@@ -27,7 +27,7 @@ If code and this document disagree, do not silently pick one. Report the mismatc
 | Constant | Code identifier | Value |
 | --- | --- | ---: |
 | Grace period (minutes) | `graceMinutes` (`public/pricing.mjs`) | 14 |
-| Starting single rates (one hour / first hour / additional hour) | `defaultRates.single` | 100000 / 100000 / 30000 |
+| Starting single rates (one hour / first hour / additional hour) | `defaultRates.single` (`public/rates.mjs`) | 100000 / 100000 / 30000 |
 | Starting double rates | `defaultRates.double` | 130000 / 130000 / 40000 |
 | Maximum rate | `maxRate` | 100000000 |
 | Maximum incidentals and agreed total | `maxSurcharge` | 2147483647 |
@@ -61,7 +61,7 @@ Rule IDs are stable. Cite them in change-log entries and commit messages (for ex
 - **R5 Open stay.** `time_out = null` means in-house. `priceStay()` returns `null`, and the stored `billed_hours`, `room_price`, `total_price` are `NULL`. An open stay never has a total.
 - **R6 Order.** `time_out < time_in` is invalid and rejected (`CHECKOUT_BEFORE_CHECKIN`; the `stays` table also has `check (time_out is null or time_out >= time_in)`). `time_out = time_in` is valid → 0 hours.
 - **R7 Authoritative pricing.** Clients never send room types, rates or prices. `db.mjs` computes `rate_id`, `billed_hours`, `room_price`, `total_price` on every create and update and stores them. An edit reprices the stay with the rate in force at its check-in.
-- **R8 Audit trail.** Every create and actual change appends a `stay_events` row with session identity, time, action, `source` and `{ field: { from, to } }` for editable and computed fields. Every account, room, rate and hotel change appends an `admin_events` row. No-op saves do not count. Audit rows, rate rows and reviews cannot be edited or deleted. Staff do not see the audit trail (silent audit); the manager does.
+- **R8 Audit trail.** Every create and actual change appends a `stay_events` row with session identity, time, action, `source` and `{ field: { from, to } }` for editable and computed fields. Updates also record the rate ID even if unchanged, as an anchor for replaying older histories. Every account, room, rate and hotel change appends an `admin_events` row. No-op saves do not count. Audit rows, rate rows and reviews cannot be edited or deleted. Staff do not see the audit trail (silent audit); the manager does.
 - **R9 Access.** Staff must sign in before seeing the workspace. All active staff share stays. One session at a time: signing in ends the previous session. Employee sessions expire 10 hours after sign-in; manager sessions after 5 minutes. Only the manager can manage employees, rooms, rates and hotel details, see edit history and flagged changes, and download the support file. Staff identities persist; employees are disabled, never deleted.
 - **R10 Retention.** Open and completed stays and all audit rows stay in SQLite across day changes, restarts and app updates. The app does not delete them.
 - **R11 Room list.** Rooms are chosen from the `rooms` table, managed by the manager: add a room with its type, change its type, or mark it not in use. Room numbers are unique (case-insensitive), cannot be renamed or deleted. A room not in use cannot receive new stays, but its existing stays can still be edited. A room can have at most one open stay (`ROOM_OCCUPIED`). The Rooms tab shows each room as vacant or occupied from its open stay.
@@ -127,7 +127,11 @@ UI mapping (`public/index.html`): check-in = tap a vacant room tile (check-in = 
 
 ### Stay report
 
-`GET /api/report?from=&to=&lang=` (UI: **Report** → **Download CSV**) exports, as CSV, every stay whose `time_out` is in `[from, to)` — revenue is counted at check-out. The file starts with the hotel name and address, then lists each stay (times in Vietnam time, room charge, incidentals, agreed total and reason, total, notes, who checked it in, who last edited it) and totals, plus the number of open stays at export time, which are not included. Headers follow the UI language. Periods are at most 366 days.
+`GET /api/report?from=&to=&lang=` (UI: **Report** → **Download CSV**) exports, as CSV, every stay whose current `time_out` is in `[from, to)` — revenue is counted at check-out. The file starts with the hotel name and address, then lists each stay (including stay ID, rate ID, times in Vietnam time, charges, notes, and staff) and totals, plus the number of open stays at export time, which are not included. Headers follow the UI language. Periods are at most 366 days. The manager also receives the change section below; staff receive only current values.
+
+### Change report
+
+The manager's stay report appends all `updated` events for the stays in its revenue section, including edits made outside the selected checkout period. Each edit has two complete rows, before and after, sorted by edit ID; stay ID links both rows to the revenue section. Creation is not listed separately. Logged values are replayed from creation; fields missing from older histories are marked unavailable, and detected inconsistent history is flagged with uncertain fields unavailable. Flag, risk reasons (R14), reviewer (R15), and edit totals are included. `GET /api/report/changes?from=&to=&lang=` is a manager-only alias for the combined report. A stay currently reopened or moved outside the period is not listed.
 
 ## 7. Not implemented — do not guess
 
@@ -169,7 +173,7 @@ Verification already done: `priceStay()` and the former SQL pricing functions ma
 
 ## 10. Decision rules for agents
 
-- "Change a rate" → the manager does this in the app (R12); no code change. "Change the starting rates for new installations" → `defaultRates` and the tables above.
+- "Change a rate" → the manager does this in the app (R12); no code change. "Change the starting rates for new installations" → edit `defaultRates` in `public/rates.mjs` and update the tables above.
 - "Change the grace period or rounding" → change R2/R3 in `priceStay()`, then update everything below. Full procedure: `.github/instructions/pricing.instructions.md`.
   1. `public/pricing.mjs`: `graceMinutes` or the formula.
   2. Decide with the user whether already-saved stays keep their stored price (default, R7).

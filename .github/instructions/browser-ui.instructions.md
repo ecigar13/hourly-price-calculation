@@ -17,7 +17,7 @@ Read the "Browser" section of `docs/architecture/overview.md` first.
 - Keep the workspace hidden before sign-in. Clear it at the server-provided session expiry, on sign-out, or after a session 401.
 - Manager-only tabs are a convenience; the server enforces every permission.
 - Times are entered and shown in Vietnam time (UTC+7) and sent to the server as UTC ISO strings (`toUtc()` / `toLocal()` in `app.mjs`).
-- The price preview must call `rateAt()` and `priceStay()` from `pricing.mjs`; do not duplicate pricing logic in the UI.
+- The price preview must call `rateAt()` from `rates.mjs` and `priceStay()` from `pricing.mjs`; do not duplicate pricing logic in the UI.
 - Rooms are chosen from the room list, never typed.
 - The Content-Security-Policy allows only same-origin scripts and styles: no inline scripts, inline styles, inline event handlers, or third-party assets. Build DOM nodes with `textContent` (never `innerHTML` with data).
 - New files under `public/` must also be added to the `assets` map in `server.mjs` (`scripts/build-exe.mjs` packages every `public/` file automatically).

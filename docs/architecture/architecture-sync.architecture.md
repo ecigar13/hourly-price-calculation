@@ -15,7 +15,7 @@ Code and its explanation change together. A change is not complete until `docs/a
 | Route, request/response shape, validation, or security header changed | Update the "Local server" route table and "Trust boundaries" in `overview.md`. |
 | UI flow, fields, or saved-stay behavior changed | Update "Browser" in `overview.md` and usage in `README.md`. |
 | Table, column, index, or trigger changed | Update "Database" in `overview.md`; add a `user_version` upgrade step in `db.mjs` (databases already exist on front-desk PCs). |
-| Rate, grace minutes, rounding, room type, or time zone changed | Change `pricing.mjs`; update `pricing.architecture.md`, the constants and boundary tables in `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `README.md`, and pricing tests. (Rate amounts themselves are data the manager edits in the app.) |
+| Rate, grace minutes, rounding, room type, or time zone changed in code | Starting rates and rate selection are in `rates.mjs`; the billing formula is in `pricing.mjs`. Update `pricing.architecture.md`, the constants and boundary tables in `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `README.md`, and pricing tests as applicable. (Live rate amounts are data the manager edits in the app.) |
 | User-facing text added or changed | Add the key to both `messages.en` and `messages.vi` in `public/i18n.mjs`. |
 | Startup, data location, `.exe` build or release changed | Update "Where data lives" in `overview.md`, the install section of `README.md`, and `packaging.instructions.md`. |
 | Front-desk workflow or business rule changed (e.g. shared accounts, overnight rates) | Update `docs/project/hotel-room-rates.md` (keep rule IDs stable) and, for new terms, `docs/project/glossary.md`. |

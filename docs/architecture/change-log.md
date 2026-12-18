@@ -2,6 +2,27 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-18 — Bundle revenue and change history
+
+- **What:** The manager's localized stay report includes paired before/after rows for every edit to its reported stays. Each section carries the stay ID, and histories include edits outside the checkout period. Employees still receive only the stay report (R8, R9).
+- **Why:** The manager reviews revenue and its changes together and must always find the revenue row for an edit.
+- **Architecture impact:** `reportHistory()` replays indexed per-stay audit entries, indicates detected inconsistencies and leaves unknown fields unavailable. New events anchor the rate ID for legacy histories. The manager's `/api/report` CSV combines both sections; the existing manager-only change-report route returns the same combined CSV. No schema or pricing change.
+- **Docs updated:** `README.md`, `overview.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, `local-server.instructions.md`, this log.
+
+## 2026-12-18 — Manager change report (before/after for every stay edit)
+
+- **What:** Added a manager-only **Download change report** button on the Report tab and `GET /api/report/changes`. It exports every stay edit in the chosen period as CSV, one row per changed field: when, who, room, check-in, field, value before, value after, flag (No / Yes / High risk), risk reasons and reviewer, then totals (R8, R14, R15).
+- **Why:** The user wanted to see, for each change, what the record was before and after. The stay report shows only current values plus "last edited by/at".
+- **Architecture impact:** New read-only query `changeReport()` in `db.mjs` over the existing `stay_events` diffs; new `changeReportCsv()` in `server.mjs` sharing the stay report's CSV encoding, formula neutralization and range limits. Manager-only (`requireAdmin()`), so the stay report, which all staff can download, still does not reveal the silent audit. No schema change.
+- **Docs updated:** `overview.md` (file map, Browser, route table), `docs/project/hotel-room-rates.md` (Change report), `docs/project/glossary.md`, `README.md` (What the manager sees), `local-server.instructions.md`, this log.
+
+## 2026-12-18 — Separate rate data from the billing formula
+
+- **What:** Moved the starting rate card, validation and rate lookup to `public/rates.mjs`. Kept the billing formula in `public/pricing.mjs` and made its final-total calculation shared by the browser and the store (R2–R5, R7, R12–R13).
+- **Why:** Rate defaults and billing rules may change independently. Future formula edits should not require parallel changes in the preview and the save path.
+- **Architecture impact:** Both runtime paths import the same rate and pricing modules. The new rates module is served as a static asset and included in the Windows executable. No change to rates, charges, API payloads, database schema or saved stays.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `architecture-sync.architecture.md`, `docs/project/hotel-room-rates.md`, the Copilot entry point and scoped pricing/browser instructions, the PR template, and this log.
+
 ## 2026-12-18 — Automatic architecture-docs triggers and fast AI catch-up
 
 - **What:** Added `scripts/check-docs.mjs` and four triggers that keep the docs in step with every change by a person or an AI:

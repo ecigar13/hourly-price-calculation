@@ -12,7 +12,8 @@ flowchart LR
     EXE["HourlyPriceCalculation.exe<br/>main.mjs"]
     UI["Browser UI<br/>index.html, app.mjs, style.css"]
     I["i18n.mjs<br/>vi / en text, AppError"]
-    P["pricing.mjs<br/>rateAt(), priceStay()"]
+    P["pricing.mjs<br/>priceStay()"]
+    R["rates.mjs<br/>starting rates, rateAt()"]
     S["Local server<br/>server.mjs (127.0.0.1)"]
     A["auth.mjs, qr.mjs<br/>PIN hash, TOTP, recovery, QR"]
     L["log.mjs<br/>logs\\app-YYYY-MM-DD.log"]
@@ -20,18 +21,21 @@ flowchart LR
     F[("hourly.db<br/>staff, rooms, rates, stays,<br/>stay_events, admin_events, reviews, settings")]
     EXE --> S
     UI -- preview --> P
+    UI -- "select rate" --> R
     UI -- text --> I
     UI -- "/api/* (JSON + bearer session token)" --> S
     S --> A
     S --> L
     S --> D
     D -- "price on save" --> P
+    D -- "select rate" --> R
+    P -- "validate rate" --> R
     D --> F
   end
   Phone["Manager's phone<br/>authenticator app"] -. "6-digit code (typed)" .-> UI
 ```
 
-Pricing has a single implementation, `priceStay()` in `pricing.mjs`; `rateAt()` picks the rate in force at check-in from the rate history. The browser uses both for the instant preview; `db.mjs` uses them to compute and store `billed_hours`, `room_price`, `total_price` and `rate_id` on every save, so clients never send prices. Details: `pricing.architecture.md`.
+`rates.mjs` owns the starting rate card and selects the rate in force at check-in from the stored rate history. `pricing.mjs` applies the billing formula to the selected rate. The browser uses both for the instant preview; `db.mjs` uses both to compute and store `billed_hours`, `room_price`, `total_price` and `rate_id` on every save, so clients never send calculated prices. Details: `pricing.architecture.md`.
 
 Business rules (permissions, audit, pricing) are enforced by the server and the store, not the UI, so a future automated client (for example an AI agent through MCP) gets the same checks. Audit rows already carry a `source` column (`ui` today; `cli` for the terminal setup tool).
 
@@ -40,7 +44,7 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 | Path | Role |
 | --- | --- |
 | `main.mjs` | Entry point for `npm start` and the `.exe`: chooses the database path (LOCALAPPDATA when packaged), creates the logger, opens the database, finds a free port from 3000 (or opens the copy that is already running), starts the server and opens the browser. Explains startup failures in Vietnamese and English. |
-| `server.mjs` | Local HTTP server (`buildServer()`): static assets, first-run setup and recovery enrollment, sign-in with PIN plus authenticator code for the manager, sessions and lockout, all `/api/*` routes, input validation (`validateStay()`), CSV report (`reportCsv()`), support file, error codes to HTTP statuses, security headers. |
+| `server.mjs` | Local HTTP server (`buildServer()`): static assets, first-run setup and recovery enrollment, sign-in with PIN plus authenticator code for the manager, sessions and lockout, all `/api/*` routes, input validation (`validateStay()`), localized CSV reports (`reportCsv()`, manager-only change section), support file, error codes to HTTP statuses, security headers. |
 | `db.mjs` | SQLite store (`openDatabase()`): schema upgrades with a backup copy first, staff and manager security, rooms, rate history, hotel settings, stays priced with `rateAt()` + `priceStay()`, silent audit (`stay_events`, `admin_events`) with risk reasons, reviews, report query. |
 | `auth.mjs` | scrypt hashing for PINs and recovery codes, base32, TOTP (RFC 6238: `totpCode()`, `verifyTotp()` with ±1 step and replay protection), `otpauth://` URI, recovery code generation and normalization. |
 | `qr.mjs` | Dependency-free QR code encoder (`qrMatrix()`, byte mode, error correction M) used to show the authenticator setup code. |
@@ -54,7 +58,8 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 | `public/index.html` | Single-page UI: setup, authenticator enrollment, sign-in, recovery, PIN change, and the signed-in workspace with tabs (Rooms, Stays, Report; manager: Flagged changes, Rates, Room list, Employees, Hotel, Support). All text comes from `data-i18n` keys. |
 | `public/app.mjs` | UI behavior: language choice, view switching, enrollment (QR as SVG), session expiry, room status tiles, stay form with preview and price adjustment, edit history, flagged-change review, rates, room list, employees, hotel, report and support downloads, browser error reporting. |
 | `public/i18n.mjs` | Vietnamese and English dictionaries, `translate()`, `pickLanguage()`, `localeFor()`, and `AppError` (stable error code + English message) shared by browser and server. |
-| `public/pricing.mjs` | Pricing rules (`priceStay()`, `rateAt()`), `defaultRates`, `roomTypes`; shared by browser and server. |
+| `public/pricing.mjs` | Shared billing formula (`priceStay()`): grace period, billed hours, room charge, and total with incidentals or an agreed total. |
+| `public/rates.mjs` | Starting rate card, supported room types, rate validation, and effective-date lookup (`rateAt()`). Live rates are stored in SQLite. |
 | `public/style.css` | Styles. |
 | `test/pricing.test.mjs` | Pricing boundaries, rate history selection, error codes. |
 | `test/auth.test.mjs` | TOTP RFC 6238 vectors, drift and replay, recovery codes, language dictionaries and error-code coverage, logger. |
@@ -90,7 +95,7 @@ Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3
 - **Stays:** room chosen from the room list (no typing), read-only room type, times in Vietnam time (`toUtc()` / `toLocal()`), incidentals, notes, optional **Adjust price** (agreed total + reason). The preview uses `rateAt()` + `priceStay()`. The saved list shows all stays. The manager also sees **Edit history** with risk reasons.
 - **Flagged changes** (manager): list of unreviewed flagged stay events and all manager actions, high-risk ones highlighted, with **Mark reviewed** (optional note) and **Open stay**. The tab badge shows the unreviewed count.
 - **Rates**, **Room list**, **Employees**, **Hotel** (manager): edit forms; each save appears in Flagged changes.
-- **Report:** **From** / **To** (Vietnam time, **Today** default) → CSV in the current language. **Support** (manager): downloads the support file.
+- **Report:** **From** / **To** (Vietnam time, **Today** default) → CSV in the current language. The manager's CSV also contains before/after pairs for all edits to the stays in that revenue report, even outside the checkout period; stay IDs link the sections. Staff do not see audit history. **Support** (manager): downloads the support file.
 - Uncaught browser errors are posted to `/api/client-error` and shown with the returned error ID.
 
 ## Local server
@@ -99,7 +104,7 @@ Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3
 
 | Method & path | Behavior |
 | --- | --- |
-| `GET /`, `/style.css`, `/app.mjs`, `/pricing.mjs`, `/i18n.mjs` | Serve files from the fixed `assets` map in `public/`. |
+| `GET /`, `/style.css`, `/app.mjs`, `/pricing.mjs`, `/rates.mjs`, `/i18n.mjs` | Serve files from the fixed `assets` map in `public/`. These public modules contain code and starting defaults only, not the live rate history served by the signed-in API. |
 | `GET /api/about` | `{ app: 'hourly-price-calculation', version }`; lets a second launch recognise the running app. |
 | `GET /api/staff` | `{ names, manager, setup, hotel }`: active staff names, the manager's name, whether first-run setup is needed, hotel name/address. |
 | `POST /api/setup/start` | Only while no manager exists. `{ name, pin }` (6 digits) → `{ token, secret, uri, qr, need_pin }`. Nothing is saved yet. |
@@ -118,7 +123,8 @@ Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3
 | `GET /api/stays` | Open stays, then completed stays, with `created_by` / `updated_by` names. |
 | `POST /api/stays`, `PATCH /api/stays/:uuid` | Validate with `validateStay()`, then create or update in the store (prices, room type and rate are computed there). |
 | `GET /api/stays/:uuid/history` | Manager only: the stay's events with `flagged`, `risk`, `reasons`, review. |
-| `GET /api/report?from=&to=&lang=` | CSV (UTF-8 with byte-order mark) of stays checked out in `[from, to)` with hotel name/address, translated headers and totals; at most 366 days. |
+| `GET /api/report?from=&to=&lang=` | CSV (UTF-8 with byte-order mark) of stays currently checked out in `[from, to)` with hotel details, translated headers and totals; at most 366 days. The manager also receives all edits to those stays as before/after pairs, regardless of edit date. |
+| `GET /api/report/changes?from=&to=&lang=` | Manager only: the same combined CSV as `/api/report`, retained for the earlier change-report link; same range limits. |
 | `GET /api/support` | Manager only: plain-text support file (versions, Windows, hotel, data path, schema, record counts, last 300 log lines). Never PINs, codes, secrets or stay details. |
 | `POST /api/client-error` | No session; at most 20 per minute; logs a browser error and returns its ID. |
 
@@ -135,11 +141,13 @@ Every request: `Host`/`Origin` must equal the server's own address; responses ca
 | `rates` | Append-only rate history: `room_type`, `one_hour`, `first_hour`, `additional_hour`, `effective_from`, `created_by`, `reason`. Seeded with `defaultRates` effective 1970-01-01. |
 | `settings` | `hotel_name`, `hotel_address`. |
 | `stays` | Editable: `room`, `time_in`, `time_out`, `surcharge`, `notes`, `adjusted_total`, `adjustment_reason`. Computed by the store: `room_type` (from the room; kept if the room is unchanged), `rate_id`, `billed_hours`, `room_price`, `total_price` (= `adjusted_total` when set). `created_by/at`, `updated_by/at`. No deletes. |
-| `stay_events` | Append-only: `action` (`created` / `updated`), `changes` JSON `{ field: { from, to } }`, `staff_id`, `at`, `source`, `flagged`, `risk` (`normal` / `high`), `reasons` JSON. |
+| `stay_events` | Append-only: `action` (`created` / `updated`), `changes` JSON `{ field: { from, to } }`, `staff_id`, `at`, `source`, `flagged`, `risk` (`normal` / `high`), `reasons` JSON. New events record `rate_id`, including an unchanged rate anchor on updates to support replay of older stays. |
 | `admin_events` | Append-only manager and account actions: `action`, `subject`, `changes`, `risk`, `reasons`, `source`. |
 | `reviews` | One per flagged event: `kind`, `event_id`, `staff_id`, `note`, `at`. Cannot be changed or deleted. |
 
 **Flagging:** creating a stay is flagged only with a price adjustment. Checking out an open stay (only the checkout and computed prices change) is routine and not flagged. Every other edit is flagged; it is high risk when it has a reason: `price_adjusted`, `total_decreased`, `checkout_earlier`, `checkin_later`, `cheaper_room`, `reopened`, `after_review`, `late_edit` (more than 24 hours after checkout). Every `admin_events` row is flagged; `rate_changed`, `manager_recovered` and changing a room from double to single are high risk. Events from before version 3 are not flagged.
+
+**Report replay:** `reportHistory()` reads each selected stay's events in ID order, reconstructs the values before and after each update, and globally sorts edit pairs by ID. Fields absent from historical events are unavailable, not blank. A discrepancy between a known value and a later logged `from` value marks an inconsistency and clears uncertain fields; undetectable missing entries cannot be identified. No old audit entries are modified.
 
 ## Trust boundaries
 

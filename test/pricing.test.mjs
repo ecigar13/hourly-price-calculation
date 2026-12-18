@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultRates, priceStay, rateAt } from '../public/pricing.mjs';
+import { priceStay } from '../public/pricing.mjs';
+import { defaultRates, rateAt } from '../public/rates.mjs';
 
 const start = '2026-12-16T16:30:00.000Z';
 const after = (minutes, seconds = 0) => new Date(Date.parse(start) + minutes * 60_000 + seconds * 1000).toISOString();
@@ -8,15 +9,21 @@ const single = defaultRates.single;
 const double = defaultRates.double;
 
 test('14 minutes is inclusive, and zero billed hours still allow surcharges', () => {
-  assert.deepEqual(priceStay(start, after(14), single, 5000), { hours: 0, roomPrice: 0, total: 5000 });
-  assert.deepEqual(priceStay(start, after(14, 1), single, 0), { hours: 1, roomPrice: 100000, total: 100000 });
-  assert.deepEqual(priceStay(start, after(74), single, 0), { hours: 1, roomPrice: 100000, total: 100000 });
-  assert.deepEqual(priceStay(start, after(74, 1), single, 5000), { hours: 2, roomPrice: 130000, total: 135000 });
+  assert.deepEqual(priceStay(start, after(14), single, 5000), { hours: 0, roomPrice: 0, calculatedTotal: 5000, total: 5000 });
+  assert.deepEqual(priceStay(start, after(14, 1), single, 0), { hours: 1, roomPrice: 100000, calculatedTotal: 100000, total: 100000 });
+  assert.deepEqual(priceStay(start, after(74), single, 0), { hours: 1, roomPrice: 100000, calculatedTotal: 100000, total: 100000 });
+  assert.deepEqual(priceStay(start, after(74, 1), single, 5000), { hours: 2, roomPrice: 130000, calculatedTotal: 135000, total: 135000 });
 });
 
 test('double rooms have their own rate and stays can cross midnight', () => {
-  assert.deepEqual(priceStay(start, after(60), double, 0), { hours: 1, roomPrice: 130000, total: 130000 });
-  assert.deepEqual(priceStay(start, after(180), double, 10000), { hours: 3, roomPrice: 210000, total: 220000 });
+  assert.deepEqual(priceStay(start, after(60), double, 0), { hours: 1, roomPrice: 130000, calculatedTotal: 130000, total: 130000 });
+  assert.deepEqual(priceStay(start, after(180), double, 10000), { hours: 3, roomPrice: 210000, calculatedTotal: 220000, total: 220000 });
+});
+
+test('an agreed total, including zero, replaces only the final total', () => {
+  const expected = { hours: 3, roomPrice: 210000, calculatedTotal: 220000 };
+  assert.deepEqual(priceStay(start, after(180), double, 10000, 185000), { ...expected, total: 185000 });
+  assert.deepEqual(priceStay(start, after(180), double, 10000, 0), { ...expected, total: 0 });
 });
 
 test('a stay uses the latest rate that took effect at or before check-in', () => {
@@ -29,7 +36,7 @@ test('a stay uses the latest rate that took effect at or before check-in', () =>
   assert.equal(rateAt(rates, 'single', start).id, 3);
   assert.equal(rateAt(rates, 'double', after(600)).id, 2);
   assert.equal(rateAt(rates, 'single', '1960-01-01T00:00:00.000Z').id, 1);
-  assert.deepEqual(priceStay(start, after(120), rateAt(rates, 'single', start), 0), { hours: 2, roomPrice: 145000, total: 145000 });
+  assert.deepEqual(priceStay(start, after(120), rateAt(rates, 'single', start), 0), { hours: 2, roomPrice: 145000, calculatedTotal: 145000, total: 145000 });
 });
 
 test('open stays have no total and invalid inputs are rejected with error codes', () => {

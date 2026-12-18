@@ -19,6 +19,7 @@ const assets = new Map([
   ['/style.css', ['style.css', 'text/css']],
   ['/app.mjs', ['app.mjs', 'text/javascript']],
   ['/pricing.mjs', ['pricing.mjs', 'text/javascript']],
+  ['/rates.mjs', ['rates.mjs', 'text/javascript']],
   ['/i18n.mjs', ['i18n.mjs', 'text/javascript']],
 ]);
 const stayPath = /^\/api\/stays(?:\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(\/history)?)?$/i;
@@ -88,7 +89,7 @@ function csvCell(value) {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-export function reportCsv({ stays, openStays }, { from, to, exportedBy, exportedAt, hotel = { name: '', address: '' }, lang = 'en' }) {
+export function reportCsv({ stays, openStays, edits }, { from, to, exportedBy, exportedAt, hotel = { name: '', address: '' }, lang = 'en' }) {
   const t = (key) => translate(lang, key);
   const sum = (field) => stays.reduce((total, stay) => total + (stay[field] ?? 0), 0);
   const rows = [
@@ -102,10 +103,11 @@ export function reportCsv({ stays, openStays }, { from, to, exportedBy, exported
     [],
     [t('field.room'), t('field.roomType'), t('field.checkIn'), t('field.checkOut'), t('field.billedHours'),
       t('report.roomCharge'), t('report.surcharges'), t('report.adjustedTotal'), t('report.adjustReason'),
-      t('report.total'), t('field.notes'), t('report.checkedInBy'), t('report.lastEditedBy'), t('report.lastEditedAt')],
+      t('report.total'), t('field.notes'), t('report.checkedInBy'), t('report.lastEditedBy'), t('report.lastEditedAt'),
+      t('report.stayId'), t('report.rateId')],
     ...stays.map((stay) => [stay.room, t(`roomType.${stay.room_type}`), vietnamTime(stay.time_in), vietnamTime(stay.time_out),
       stay.billed_hours, stay.room_price, stay.surcharge, stay.adjusted_total, stay.adjustment_reason, stay.total_price,
-      stay.notes, stay.created_by, stay.updated_by, vietnamTime(stay.updated_at)]),
+      stay.notes, stay.created_by, stay.updated_by, vietnamTime(stay.updated_at), stay.id, stay.rate_id]),
     [],
     [t('report.staysCheckedOut'), stays.length],
     [t('report.roomCharges'), sum('room_price')],
@@ -113,8 +115,46 @@ export function reportCsv({ stays, openStays }, { from, to, exportedBy, exported
     [t('report.total'), sum('total_price')],
     [t('report.openAtExport'), openStays],
   ];
-  // The byte-order mark makes Excel on Windows read the file as UTF-8 (Vietnamese text).
-  return `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+  if (edits) rows.push(...changeReportRows(edits, lang));
+  return toCsv(rows);
+}
+
+// The byte-order mark makes Excel on Windows read the file as UTF-8 (Vietnamese text).
+const toCsv = (rows) => `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+
+function changeReportRows(events, lang) {
+  const t = (key, params) => translate(lang, key, params);
+  const value = (state, field) => {
+    if (!Object.hasOwn(state, field)) return t('report.unavailable');
+    const raw = state[field];
+    if (raw === null || raw === '') return '';
+    if (field === 'time_in' || field === 'time_out') return vietnamTime(raw);
+    if (field === 'room_type') return t(`roomType.${raw}`);
+    if (field === 'updated_at') return vietnamTime(raw);
+    return raw;
+  };
+  const fields = ['room', 'room_type', 'time_in', 'time_out', 'billed_hours', 'room_price', 'surcharge',
+    'adjusted_total', 'adjustment_reason', 'total_price', 'notes', 'created_by', 'updated_by', 'updated_at'];
+  return [
+    [],
+    [t('report.changesTitle')],
+    [t('report.changesScope')],
+    [t('report.editId'), t('report.version'), t('report.stayId'), t('field.room'), t('field.roomType'),
+      t('field.checkIn'), t('field.checkOut'), t('field.billedHours'), t('report.roomCharge'), t('report.surcharges'),
+      t('report.adjustedTotal'), t('report.adjustReason'), t('report.total'), t('field.notes'), t('report.checkedInBy'),
+      t('report.lastEditedBy'), t('report.lastEditedAt'), t('report.rateId'), t('report.changedBy'), t('report.changedAt'),
+      t('report.flagged'), t('report.riskReasons'), t('report.reviewedBy'), t('report.historyGap')],
+    ...events.flatMap((event) => [['before', event.before], ['after', event.after]].map(([version, state]) => [
+      event.id, t(`report.${version}`), event.stay_id, ...fields.map((field) => value(state, field)), value(state, 'rate_id'),
+      event.staff, vietnamTime(event.at),
+      t(!event.flagged ? 'value.no' : event.risk === 'high' ? 'flags.high' : 'value.yes'),
+      event.reasons.map((reason) => t(`reason.${reason}`)).join('; '), event.reviewed_by ?? '',
+      t(event.gap ? 'value.yes' : 'value.no'),
+    ])),
+    [],
+    [t('report.edits'), events.length],
+    [t('report.flaggedEdits'), events.filter((event) => event.flagged).length],
+  ];
 }
 
 export function buildServer({ store, clock = () => Date.now(), logger = createLogger(null), version = '0.0.0', dataPath = '' } = {}) {
@@ -422,17 +462,19 @@ export function buildServer({ store, clock = () => Date.now(), logger = createLo
         res.end(supportReport());
         return;
       }
-      if (path === '/api/report') {
+      if (path === '/api/report' || path === '/api/report/changes') {
         if (req.method !== 'GET') throw new AppError('METHOD');
-        const { staff } = authenticate(req);
+        const changes = path === '/api/report/changes';
+        const { staff } = changes ? requireAdmin(req) : authenticate(req);
         const from = url.searchParams.get('from');
         const to = url.searchParams.get('to');
         const lang = isLanguage(url.searchParams.get('lang')) ? url.searchParams.get('lang') : 'en';
         if (!isTimestamp(from) || !isTimestamp(to) || Date.parse(to) <= Date.parse(from)) throw new AppError('BAD_REPORT_RANGE');
         if (Date.parse(to) - Date.parse(from) > maxReportDays * 86_400_000) throw new AppError('REPORT_TOO_LONG', { days: maxReportDays });
-        const csv = reportCsv(store.report(from, to), {
-          from, to, exportedBy: staff.name, exportedAt: new Date(clock()).toISOString(), hotel: store.hotel(), lang,
-        });
+        const options = { from, to, exportedBy: staff.name, exportedAt: new Date(clock()).toISOString(), hotel: store.hotel(), lang };
+        const report = store.report(from, to);
+        if (staff.admin) report.edits = store.reportHistory(report.stays);
+        const csv = reportCsv(report, options);
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="stay-report.csv"',

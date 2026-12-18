@@ -63,6 +63,8 @@ Manager access ends after 5 minutes; employee access after 10 hours. Only one pe
 
 Staff are not told, but every change is recorded. **Flagged changes** lists every edit to a saved stay (except a normal checkout) and every manager change: who changed what, from what, to what, and when. Changes that may hide money are marked **High risk**: price adjusted by hand, total went down, checkout moved earlier, check-in moved later, cheaper room type, a checked-out stay reopened, an edit after the manager reviewed it, or an edit more than 24 hours after checkout. Rate changes and recovery-code use are also high risk. Choose **Mark reviewed** (with an optional note) once you have checked a change. Opening a stay as manager shows its full **Edit history**. Nothing in the history can be edited or deleted.
 
+On **Report**, the manager's CSV also includes a change section with paired **Before** and **After** rows for every edit to the reported stays, including edits made outside the checkout period. The stay ID links each pair to its revenue row. Old values that were never recorded are marked unavailable. Normal checkouts are listed but marked "No" under **Flagged**. Staff receive the revenue section only.
+
 ## When something goes wrong
 
 Unexpected problems show a message with an error ID such as `E-20261216-A1B2C3`, and are written to the `logs` folder next to the database. The manager can open **Support** → **Download support file** and send that file to the developer. It contains the app version, record counts and recent error messages, never PINs, codes or stay details. Nothing is sent automatically.
@@ -85,6 +87,8 @@ For example, 1h 14m in a single room is 100,000 VND; 1h 15m is 130,000 VND befor
 The PINs and the authenticator protect the app, not the database file. Anyone who can use the Windows account running the app can copy or change the file. If that matters, run the app under a separate Windows account and give employees a standard account without access to `%LOCALAPPDATA%\HourlyPriceCalculation` of the app's account.
 
 ## For developers
+
+For future pricing changes, [`public/rates.mjs`](public/rates.mjs) owns starting rates and rate lookup; [`public/pricing.mjs`](public/pricing.mjs) owns the billing formula used by both the browser preview and the server. To change rates for an existing hotel, use the app's **Rates** tab instead.
 
 Requires Node.js 22.13 or newer (Node.js 26.9 or newer to build the `.exe`). There are no npm dependencies.
 
