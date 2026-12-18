@@ -26,6 +26,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/check-docs.mjs --range $env:BASE_SHA $env:HEAD_SHA
+      - name: Build Windows executable
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        run: npm run build:exe
 
   release:
     # Push a tag such as v2.0.0 to build HourlyPriceCalculation.exe and attach it to a GitHub release.

@@ -15,7 +15,7 @@ Read "Where data lives" in `docs/architecture/overview.md` first.
 - Data never lives inside the `.exe`: packaged builds use `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db` (or `DATABASE_PATH`) and keep logs next to it. Replacing the `.exe` must keep all data, and an older database must upgrade in place after its backup copy.
 - Startup must not need a terminal or the developer: double-click starts the server and opens the browser; a second launch opens the running app (`/api/about`) instead of failing; port 3000 is tried first, then the next ones.
 - Startup errors are explained in Vietnamese and English with the data and log locations, and the window waits for Enter.
-- The release workflow tests on Windows and publishes the `.exe` only for `v*` tags. Add code signing there (SignPath Foundation for this open-source project) without committing secrets.
+- The workflow tests on Windows and builds the `.exe` on `main` pushes and pull requests without uploading build artifacts. Only `v*` tags publish the `.exe`. Add code signing to the release job (SignPath Foundation for this open-source project) without committing secrets.
 - `dist/` is git-ignored; never commit built executables.
 
 ## Docs to update

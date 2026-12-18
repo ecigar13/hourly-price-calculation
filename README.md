@@ -10,6 +10,8 @@ A free, open-source app for a small hotel's front desk on one Windows PC. Staff 
 
 Windows may warn that the app is from an unknown publisher until the release is code-signed: choose **More info** → **Run anyway**.
 
+GitHub Actions also checks that the `.exe` builds on pull requests and pushes to `main`, but those builds are not published. Use **Releases** for hotel installs.
+
 Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v4-….db` for the night-rate upgrade). There is no automatic backup; copy that folder if you want one. See [Where the data is stored](#where-the-data-is-stored).
 
 ## Where the data is stored
@@ -18,7 +20,7 @@ When the app starts, `main.mjs` chooses the database file in this order and prin
 
 1. **`DATABASE_PATH` is set** (environment variable or `.env`): that path.
 2. **Running `HourlyPriceCalculation.exe`:** `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, for example `C:\Users\<user>\AppData\Local\HourlyPriceCalculation\hourly.db`. It is outside the `.exe`, so deleting or replacing the `.exe` keeps the data. On the first start, if that file does not exist but `data\hourly.db` exists next to the `.exe`, it is copied there.
-3. **Running from source (`npm.cmd start`):** `data\hourly.db` in the repository folder. The `data\` folder is git-ignored and never pushed.
+3. **Running from source (`npm.cmd start`):** `data\hourly.db` in the repository folder. The `data\` folder is git-ignored and is not included in CI or release builds.
 
 The same folder also holds:
 
@@ -101,7 +103,9 @@ npm.cmd test           # Node's built-in test runner
 npm.cmd run build:exe  # dist\HourlyPriceCalculation.exe
 ```
 
-`npm.cmd run staff -- init "<name>"` creates the manager from a terminal instead of the first-run screen; the manager adds the authenticator at first sign-in. Pushing a tag such as `v2.0.0` runs `.github/workflows/release.yml`, which tests, builds the `.exe` and publishes it as a GitHub release.
+`npm.cmd run staff -- init "<name>"` creates the manager from a terminal instead of the first-run screen; the manager adds the authenticator at first sign-in.
+
+On pull requests and pushes to `main`, `.github/workflows/release.yml` runs tests, checks architecture docs, and builds the `.exe` on a standard GitHub-hosted Windows runner. Pushing a `v*` tag such as `v2.0.0` tests the tagged code, then builds and publishes the `.exe` in a GitHub release.
 
 **Code signing:** unsigned `.exe` files trigger Windows SmartScreen warnings. As an open-source project, this app can apply for a free certificate from [SignPath Foundation](https://signpath.org/); once approved, add their signing step to the release workflow.
 

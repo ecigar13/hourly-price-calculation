@@ -2,6 +2,13 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-18 — Build the Windows executable in CI
+
+- **What:** The GitHub Actions Windows job now runs `npm run build:exe` after tests and the architecture docs check on pull requests and pushes to `main`.
+- **Why:** Catch packaging failures before cutting a release.
+- **Architecture impact:** CI validates the existing SEA build on the standard hosted Windows runner without uploading an artifact. Only `v*` tags publish a release; no runtime or data changes.
+- **Docs updated:** `README.md`, `overview.md`, `packaging.instructions.md`, this log.
+
 ## 2026-12-18 — Leave initial night rate amounts blank
 
 - **What:** Removed the initial early check-in and late checkout fee suggestions. The manager enters all three amounts on the first night rate card for each room type (R19).

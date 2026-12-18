@@ -51,7 +51,7 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 | `log.mjs` | `createLogger()`: JSON-lines log files per day, 14 days kept, error IDs (`E-YYYYMMDD-XXXXXX`), recent lines for the support file. Never given PINs, codes, tokens or request bodies. |
 | `staff.mjs` | Optional terminal tool `npm.cmd run staff -- init "<name>"` that creates the manager without the first-run screen; the manager then adds an authenticator at first sign-in. |
 | `scripts/build-exe.mjs` | `npm run build:exe`: writes a SEA config into the git-ignored dist folder and runs `node --build-sea` to produce `dist/HourlyPriceCalculation.exe` with every module and `public/` file in its virtual file system. |
-| `.github/workflows/release.yml` | Runs `npm test` on Windows for pushes and pull requests, then `scripts/check-docs.mjs --range` over the pushed or proposed commits; on a `v*` tag builds the `.exe` and attaches it to a GitHub release (code signing step to be added). |
+| `.github/workflows/release.yml` | Tests, checks architecture docs and builds the Windows `.exe` on `main` pushes and pull requests without uploading it. On a `v*` tag it tests, then builds and attaches the `.exe` to a GitHub release (code signing step to be added). |
 | `scripts/check-docs.mjs` | Architecture-docs check (see `architecture-sync.architecture.md`): fails when a change has no new `change-log.md` entry, or adds/removes/renames a non-doc file without updating this overview. Modes: `--staged` (git hook), `--range BASE HEAD` (CI), `--hook-prompt` / `--hook-tool` (Copilot CLI hooks, never fail). |
 | `.githooks/pre-commit` | Git pre-commit hook that runs `scripts/check-docs.mjs --staged`; enabled by `npm install` (`prepare` sets `core.hooksPath`). |
 | `.github/hooks/architecture-docs.json` | Copilot CLI repository hooks: on a prompt, gives the AI the newest change-log titles once per session (fast catch-up); after an edit or shell command, reminds it once of missing doc updates. |
@@ -80,6 +80,8 @@ Business rules (permissions, audit, pricing) are enforced by the server and the 
 | 3 | Running from source (`npm start`) | `data/hourly.db` in the repository (git-ignored; `defaultDatabasePath` in `db.mjs`) | `data/logs/` |
 
 SQLite runs in WAL mode, so `hourly.db-wal` and `hourly.db-shm` sit next to the database and can hold recent changes; copy all `hourly.db*` files together with the app stopped.
+
+CI and release builds package application files only; the database and logs are not build inputs or artifacts.
 
 Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v4-<time>.db` (for an upgrade to v4) next to it with `vacuum into`. A database from a newer app version is refused (`DB_NEWER`) and left unchanged.
 
