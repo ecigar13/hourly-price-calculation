@@ -131,7 +131,7 @@ UI mapping (`public/index.html`): check-in = tap a vacant room tile (check-in = 
 
 ### Change report
 
-The manager's stay report appends all `updated` events for the stays in its revenue section, including edits made outside the selected checkout period. Each edit has two complete rows, before and after, sorted by edit ID; stay ID links both rows to the revenue section. Creation is not listed separately. Logged values are replayed from creation; fields missing from older histories are marked unavailable, and detected inconsistent history is flagged with uncertain fields unavailable. Flag, risk reasons (R14), reviewer (R15), and edit totals are included. `GET /api/report/changes?from=&to=&lang=` is a manager-only alias for the combined report. A stay currently reopened or moved outside the period is not listed.
+The manager's stay report appends the original and one numbered row for each `updated` event of every stay in its revenue section, including edits made outside the selected checkout period. Versions are grouped by stay and ordered by event ID; stay ID links them to the revenue section. A stay with no edits still has an original row. Logged values are replayed from creation; fields missing from older histories or a missing original are marked unavailable, and detected inconsistent history is flagged with uncertain fields unavailable. Flag, risk reasons (R14), reviewer (R15), and edit totals are included. `GET /api/report/changes?from=&to=&lang=` is a manager-only alias for the combined report. A stay currently reopened or moved outside the period is not listed.
 
 ## 7. Not implemented — do not guess
 

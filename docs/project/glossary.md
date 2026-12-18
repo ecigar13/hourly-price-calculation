@@ -38,7 +38,7 @@ Use the **canonical term** in docs, comments, commit messages, and new UI text. 
 | Review | The manager's one-time acknowledgement of a flagged change (R15). | `reviews` | **Mark reviewed** | acknowledge, sign off |
 | Hotel details | Hotel name and address shown in the header and reports (R17). | `settings` (`hotel_name`, `hotel_address`) | **Hotel** | property, branch |
 | Stay report | CSV of stays checked out in a chosen period, with totals. | `GET /api/report`; `reportCsv()` | **Report**, **Download CSV**, **Today** | daily report, export |
-| Change report | Manager-only section of the stay CSV containing paired before/after rows for all edits to its reported stays. | `GET /api/report`; `reportHistory()` | **Download CSV** | audit report, diff, edit report |
+| Change report | Manager-only section of the stay CSV containing the original and numbered versions of each reported stay. | `GET /api/report`; `reportHistory()` | **Download CSV** | audit report, diff, edit report |
 | Support file | Text file with app version, counts and recent log lines for the developer. | `GET /api/support`; `log.mjs` | **Support**, **Download support file** | diagnostics, logs |
 | Error ID | Code like `E-20261216-A1B2C3` shown with unexpected errors and written to the log. | `logger.error()` | "error E-…" | error number |
 | Language | Vietnamese (`vi`) or English (`en`) UI text. | `public/i18n.mjs`; `localStorage` `lang` | "Tiếng Việt" / "English" | translation, i18n |

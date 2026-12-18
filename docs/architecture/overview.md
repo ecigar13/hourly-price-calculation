@@ -95,7 +95,7 @@ Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3
 - **Stays:** room chosen from the room list (no typing), read-only room type, times in Vietnam time (`toUtc()` / `toLocal()`), incidentals, notes, optional **Adjust price** (agreed total + reason). The preview uses `rateAt()` + `priceStay()`. The saved list shows all stays. The manager also sees **Edit history** with risk reasons.
 - **Flagged changes** (manager): list of unreviewed flagged stay events and all manager actions, high-risk ones highlighted, with **Mark reviewed** (optional note) and **Open stay**. The tab badge shows the unreviewed count.
 - **Rates**, **Room list**, **Employees**, **Hotel** (manager): edit forms; each save appears in Flagged changes.
-- **Report:** **From** / **To** (Vietnam time, **Today** default) → CSV in the current language. The manager's CSV also contains before/after pairs for all edits to the stays in that revenue report, even outside the checkout period; stay IDs link the sections. Staff do not see audit history. **Support** (manager): downloads the support file.
+- **Report:** **From** / **To** (Vietnam time, **Today** default) → CSV in the current language. The manager's CSV also contains the original and numbered versions of each stay in that revenue report, including edits outside the checkout period; stay IDs link the sections. Staff do not see audit history. **Support** (manager): downloads the support file.
 - Uncaught browser errors are posted to `/api/client-error` and shown with the returned error ID.
 
 ## Local server
@@ -123,7 +123,7 @@ Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v3
 | `GET /api/stays` | Open stays, then completed stays, with `created_by` / `updated_by` names. |
 | `POST /api/stays`, `PATCH /api/stays/:uuid` | Validate with `validateStay()`, then create or update in the store (prices, room type and rate are computed there). |
 | `GET /api/stays/:uuid/history` | Manager only: the stay's events with `flagged`, `risk`, `reasons`, review. |
-| `GET /api/report?from=&to=&lang=` | CSV (UTF-8 with byte-order mark) of stays currently checked out in `[from, to)` with hotel details, translated headers and totals; at most 366 days. The manager also receives all edits to those stays as before/after pairs, regardless of edit date. |
+| `GET /api/report?from=&to=&lang=` | CSV (UTF-8 with byte-order mark) of stays currently checked out in `[from, to)` with hotel details, translated headers and totals; at most 366 days. The manager also receives an original row and a numbered row for each edit to those stays, regardless of edit date. |
 | `GET /api/report/changes?from=&to=&lang=` | Manager only: the same combined CSV as `/api/report`, retained for the earlier change-report link; same range limits. |
 | `GET /api/support` | Manager only: plain-text support file (versions, Windows, hotel, data path, schema, record counts, last 300 log lines). Never PINs, codes, secrets or stay details. |
 | `POST /api/client-error` | No session; at most 20 per minute; logs a browser error and returns its ID. |
@@ -147,7 +147,7 @@ Every request: `Host`/`Origin` must equal the server's own address; responses ca
 
 **Flagging:** creating a stay is flagged only with a price adjustment. Checking out an open stay (only the checkout and computed prices change) is routine and not flagged. Every other edit is flagged; it is high risk when it has a reason: `price_adjusted`, `total_decreased`, `checkout_earlier`, `checkin_later`, `cheaper_room`, `reopened`, `after_review`, `late_edit` (more than 24 hours after checkout). Every `admin_events` row is flagged; `rate_changed`, `manager_recovered` and changing a room from double to single are high risk. Events from before version 3 are not flagged.
 
-**Report replay:** `reportHistory()` reads each selected stay's events in ID order, reconstructs the values before and after each update, and globally sorts edit pairs by ID. Fields absent from historical events are unavailable, not blank. A discrepancy between a known value and a later logged `from` value marks an inconsistency and clears uncertain fields; undetectable missing entries cannot be identified. No old audit entries are modified.
+**Report replay:** `reportHistory()` groups events by selected stay in revenue-report order, replays each stay's events by ID, and returns the original and sequentially numbered edited versions. Fields absent from historical events are unavailable, not blank. A missing creation event produces an unavailable original; a discrepancy between a known value and a later logged `from` value marks an inconsistency and clears uncertain fields. Undetectable missing entries cannot be identified. No old audit entries are modified.
 
 ## Trust boundaries
 

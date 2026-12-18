@@ -89,7 +89,7 @@ function csvCell(value) {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-export function reportCsv({ stays, openStays, edits }, { from, to, exportedBy, exportedAt, hotel = { name: '', address: '' }, lang = 'en' }) {
+export function reportCsv({ stays, openStays, versions }, { from, to, exportedBy, exportedAt, hotel = { name: '', address: '' }, lang = 'en' }) {
   const t = (key) => translate(lang, key);
   const sum = (field) => stays.reduce((total, stay) => total + (stay[field] ?? 0), 0);
   const rows = [
@@ -115,14 +115,14 @@ export function reportCsv({ stays, openStays, edits }, { from, to, exportedBy, e
     [t('report.total'), sum('total_price')],
     [t('report.openAtExport'), openStays],
   ];
-  if (edits) rows.push(...changeReportRows(edits, lang));
+  if (versions) rows.push(...changeReportRows(versions, lang));
   return toCsv(rows);
 }
 
 // The byte-order mark makes Excel on Windows read the file as UTF-8 (Vietnamese text).
 const toCsv = (rows) => `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
 
-function changeReportRows(events, lang) {
+function changeReportRows(versions, lang) {
   const t = (key, params) => translate(lang, key, params);
   const value = (state, field) => {
     if (!Object.hasOwn(state, field)) return t('report.unavailable');
@@ -139,21 +139,22 @@ function changeReportRows(events, lang) {
     [],
     [t('report.changesTitle')],
     [t('report.changesScope')],
-    [t('report.editId'), t('report.version'), t('report.stayId'), t('field.room'), t('field.roomType'),
+    [t('report.eventId'), t('report.version'), t('report.stayId'), t('field.room'), t('field.roomType'),
       t('field.checkIn'), t('field.checkOut'), t('field.billedHours'), t('report.roomCharge'), t('report.surcharges'),
       t('report.adjustedTotal'), t('report.adjustReason'), t('report.total'), t('field.notes'), t('report.checkedInBy'),
-      t('report.lastEditedBy'), t('report.lastEditedAt'), t('report.rateId'), t('report.changedBy'), t('report.changedAt'),
+      t('report.lastEditedBy'), t('report.lastEditedAt'), t('report.rateId'), t('report.recordedBy'), t('report.recordedAt'),
       t('report.flagged'), t('report.riskReasons'), t('report.reviewedBy'), t('report.historyGap')],
-    ...events.flatMap((event) => [['before', event.before], ['after', event.after]].map(([version, state]) => [
-      event.id, t(`report.${version}`), event.stay_id, ...fields.map((field) => value(state, field)), value(state, 'rate_id'),
-      event.staff, vietnamTime(event.at),
-      t(!event.flagged ? 'value.no' : event.risk === 'high' ? 'flags.high' : 'value.yes'),
+    ...versions.map((event) => [
+      event.id ?? t('report.unavailable'), event.version === 0 ? t('report.original') : t('report.versionNumber', { number: event.version }),
+      event.stay_id, ...fields.map((field) => value(event.state, field)), value(event.state, 'rate_id'),
+      event.staff ?? t('report.unavailable'), event.at ? vietnamTime(event.at) : t('report.unavailable'),
+      event.flagged === null ? t('report.unavailable') : t(!event.flagged ? 'value.no' : event.risk === 'high' ? 'flags.high' : 'value.yes'),
       event.reasons.map((reason) => t(`reason.${reason}`)).join('; '), event.reviewed_by ?? '',
       t(event.gap ? 'value.yes' : 'value.no'),
-    ])),
+    ]),
     [],
-    [t('report.edits'), events.length],
-    [t('report.flaggedEdits'), events.filter((event) => event.flagged).length],
+    [t('report.edits'), versions.filter((event) => event.action === 'updated').length],
+    [t('report.flaggedEdits'), versions.filter((event) => event.action === 'updated' && event.flagged).length],
   ];
 }
 
@@ -473,7 +474,7 @@ export function buildServer({ store, clock = () => Date.now(), logger = createLo
         if (Date.parse(to) - Date.parse(from) > maxReportDays * 86_400_000) throw new AppError('REPORT_TOO_LONG', { days: maxReportDays });
         const options = { from, to, exportedBy: staff.name, exportedAt: new Date(clock()).toISOString(), hotel: store.hotel(), lang };
         const report = store.report(from, to);
-        if (staff.admin) report.edits = store.reportHistory(report.stays);
+        if (staff.admin) report.versions = store.reportHistory(report.stays);
         const csv = reportCsv(report, options);
         res.writeHead(200, {
           'Content-Type': 'text/csv; charset=utf-8',

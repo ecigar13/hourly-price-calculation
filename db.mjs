@@ -611,36 +611,41 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
       return { stays: statements.report.all(from, to).map(plain), openStays: statements.openCount.get().count };
     },
     reportHistory(stays) {
-      const edits = [];
+      const versions = [];
       for (const stay of stays) {
         let current = {};
-        for (const row of statements.events.all(stay.id)) {
+        let version = 0;
+        const events = statements.events.all(stay.id);
+        if (events[0]?.action !== 'created') {
+          versions.push({
+            id: null, action: 'missing', stay_id: stay.id, version, state: {}, gap: true,
+            staff: null, at: null, flagged: null, risk: null, reasons: [], reviewed_by: null,
+          });
+        }
+        for (const row of events) {
           const changes = JSON.parse(row.changes);
+          let gap = false;
           if (row.action === 'created') {
             for (const [field, change] of Object.entries(changes)) current[field] = change.to;
             current.created_by = row.staff;
-            current.updated_by = row.staff;
-            current.updated_at = row.at;
-            continue;
+          } else {
+            version++;
+            gap = Object.entries(changes).some(([field, change]) =>
+              Object.hasOwn(current, field) && current[field] !== change.from);
+            if (gap) {
+              current = Object.hasOwn(current, 'created_by') ? { created_by: current.created_by } : {};
+            }
+            for (const [field, change] of Object.entries(changes)) current[field] = change.to;
           }
-          const gap = Object.entries(changes).some(([field, change]) =>
-            Object.hasOwn(current, field) && current[field] !== change.from);
-          const before = gap ? {} : { ...current };
-          if (gap && Object.hasOwn(current, 'created_by')) before.created_by = current.created_by;
-          for (const [field, change] of Object.entries(changes)) {
-            before[field] = change.from;
-          }
-          current = { ...before };
-          for (const [field, change] of Object.entries(changes)) current[field] = change.to;
           current.updated_by = row.staff;
           current.updated_at = row.at;
-          edits.push({
-            ...row, stay_id: stay.id, before, after: { ...current }, gap,
+          versions.push({
+            ...row, stay_id: stay.id, version, state: { ...current }, gap,
             flagged: row.flagged === 1, reasons: JSON.parse(row.reasons),
           });
         }
       }
-      return edits.sort((a, b) => a.id - b.id);
+      return versions;
     },
   };
 }

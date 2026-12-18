@@ -175,7 +175,7 @@ test('rooms come from the list, two open stays in one room are refused, and room
   assert.equal((await call('/api/rooms', { headers: minh })).body[2].stay, null);
 });
 
-test('manager reports pair each included stay edit with its revenue row in the selected language', async (t) => {
+test('manager reports show each included stay as original followed by numbered versions', async (t) => {
   const { call, employee, manager, store } = await start(t);
   const lan = await employee('Lan', '123456');
   const { id } = (await call('/api/stays', { method: 'POST', headers: lan, body: openStay })).body;
@@ -184,6 +184,12 @@ test('manager reports pair each included stay edit with its revenue row in the s
   await call(`/api/stays/${id}`, { method: 'PATCH', headers: lan, body: {
     ...checkout, time_out: '2026-12-16T18:30:00.000Z', surcharge: 5000, notes: '=unsafe',
   } });
+  await call(`/api/stays/${id}`, { method: 'PATCH', headers: lan, body: {
+    ...checkout, time_out: '2026-12-16T18:30:00.000Z', surcharge: 7000, notes: '=unsafe',
+  } });
+  const unchanged = (await call('/api/stays', { method: 'POST', headers: lan, body: {
+    ...openStay, room: '402', time_out: '2026-12-16T18:40:00.000Z',
+  } })).body;
   const outside = { ...openStay, room: '101', time_out: '2026-12-18T18:00:00.000Z' };
   const other = (await call('/api/stays', { method: 'POST', headers: lan, body: outside })).body;
   await call(`/api/stays/${other.id}`, { method: 'PATCH', headers: lan, body: { ...outside, notes: 'Excluded edit' } });
@@ -198,24 +204,26 @@ test('manager reports pair each included stay edit with its revenue row in the s
   assert.ok(csv.includes(id));
   assert.ok(!csv.includes(other.id), 'edits and revenue for out-of-period stays are excluded');
   const rows = csv.split('\r\n');
-  const changeRows = rows.filter((row) => /^\d+,(Before|After),/.test(row)).map((row) => row.split(','));
-  assert.equal(changeRows.length, 4);
-  assert.deepEqual(changeRows.map((row) => row[1]), ['Before', 'After', 'Before', 'After']);
-  assert.ok(changeRows.every((row) => row[2] === id));
-  assert.deepEqual([changeRows[2][6], changeRows[3][6]], ['2026-12-17 02:30:00', '2026-12-17 01:30:00']);
-  assert.deepEqual([changeRows[2][8], changeRows[3][8]], ['210000', '170000']);
-  assert.deepEqual([changeRows[2][9], changeRows[3][9]], ['10000', '5000']);
-  assert.deepEqual([changeRows[2][12], changeRows[3][12]], ['220000', '175000']);
+  const changeRows = rows.filter((row) => /^\d+,(Original|Version \d+),/.test(row)).map((row) => row.split(','));
+  assert.equal(changeRows.length, 5);
+  assert.deepEqual(changeRows.map((row) => [row[2], row[1]]), [
+    [id, 'Original'], [id, 'Version 1'], [id, 'Version 2'], [id, 'Version 3'], [unchanged.id, 'Original'],
+  ]);
+  assert.deepEqual(changeRows.slice(0, 4).map((row) => row[6]), ['', '2026-12-17 02:30:00', '2026-12-17 01:30:00', '2026-12-17 01:30:00']);
+  assert.deepEqual(changeRows.slice(0, 4).map((row) => row[8]), ['', '210000', '170000', '170000']);
+  assert.deepEqual(changeRows.slice(0, 4).map((row) => row[9]), ['10000', '10000', '5000', '7000']);
+  assert.deepEqual(changeRows.slice(0, 4).map((row) => row[12]), ['', '220000', '175000', '177000']);
   assert.equal(changeRows[3][13], "'=unsafe", 'formula-like audit values are escaped');
   assert.ok(changeRows.every((row) => row[17] !== 'Unavailable'), 'new histories include the rate ID');
-  assert.match(csv, /\r\nEdits,2\r\nFlagged edits,1\r\n$/);
+  assert.match(csv, /\r\nEdits,3\r\nFlagged edits,2\r\n$/);
   const vi = new URLSearchParams(query);
   vi.set('lang', 'vi');
   const translated = (await call(`/api/report?${vi}`, { headers: owner })).body;
   assert.ok(translated.startsWith('\uFEFFBáo cáo lượt ở'));
   assert.match(translated, /\r\nBáo cáo thay đổi\r\n/);
-  assert.match(translated, /,Trước,/);
-  assert.match(translated, /,Sau,/);
+  assert.match(translated, /,Bản gốc,/);
+  assert.match(translated, /,Phiên bản 1,/);
+  assert.ok(!translated.includes(',Before,') && !translated.includes(',After,'));
   assert.ok(store.stayHistory(id).every((event) => Object.hasOwn(event.changes, 'rate_id')));
 });
 
@@ -435,11 +443,13 @@ test('upgrading a version 2 database keeps every record, backs it up first, and 
   const changedStay = store.updateStay(stay.id, {
     room: stay.room, time_in: stay.time_in, time_out: stay.time_out, surcharge: stay.surcharge, notes: 'new',
   }, store.verifyStaff('Lan', '1234').id);
-  const legacyEdit = store.reportHistory([changedStay])[0];
-  assert.equal(legacyEdit.before.notes, 'old');
-  assert.equal(legacyEdit.before.rate_id, stay.rate_id);
-  assert.equal(Object.hasOwn(legacyEdit.before, 'room'), false, 'fields absent from old events remain unavailable');
-  const legacyReport = { ...store.report('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'), edits: [legacyEdit] };
+  const legacyVersions = store.reportHistory([changedStay]);
+  assert.deepEqual(legacyVersions.map((row) => row.version), [0, 1]);
+  assert.equal(Object.hasOwn(legacyVersions[0].state, 'notes'), false);
+  assert.equal(legacyVersions[1].state.notes, 'new');
+  assert.equal(legacyVersions[1].state.rate_id, stay.rate_id);
+  assert.equal(Object.hasOwn(legacyVersions[1].state, 'room'), false, 'fields absent from old events remain unavailable');
+  const legacyReport = { ...store.report('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'), versions: legacyVersions };
   const options = { from: '2026-12-01T00:00:00.000Z', to: '2026-12-02T00:00:00.000Z',
     exportedBy: 'Boss', exportedAt: '2026-12-02T00:00:00.000Z' };
   assert.match(reportCsv(legacyReport, { ...options, lang: 'en' }), /,Unavailable,/);
@@ -478,12 +488,36 @@ test('replay marks inconsistent historical fields unavailable rather than guessi
   raw.close();
   const store = openDatabase(path);
   try {
-    const [edit] = store.reportHistory(store.report('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z').stays);
+    const [original, edit] = store.reportHistory(store.report('2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z').stays);
+    assert.equal(original.state.room, '101');
     assert.equal(edit.gap, true);
-    assert.equal(edit.before.room, '103');
-    assert.equal(edit.after.room, '302');
-    assert.equal(Object.hasOwn(edit.before, 'notes'), false);
-    assert.equal(Object.hasOwn(edit.after, 'notes'), false);
+    assert.equal(edit.state.room, '302');
+    assert.equal(Object.hasOwn(edit.state, 'notes'), false);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a missing creation event is shown as an unavailable original version', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hourly-history-missing-'));
+  const path = join(dir, 'hourly.db');
+  makeVersion2Database(path);
+  const raw = new DatabaseSync(path);
+  raw.exec('delete from stay_events');
+  raw.close();
+  const store = openDatabase(path);
+  try {
+    const stay = store.getStay('11111111-1111-1111-1111-111111111111');
+    const changed = store.updateStay(stay.id, {
+      room: stay.room, time_in: stay.time_in, time_out: stay.time_out, surcharge: stay.surcharge, notes: 'new',
+    }, store.verifyStaff('Lan', '1234').id);
+    const versions = store.reportHistory([changed]);
+    assert.deepEqual(versions.map((row) => row.version), [0, 1]);
+    assert.equal(versions[0].action, 'missing');
+    assert.deepEqual(versions[0].state, {});
+    assert.equal(versions[0].gap, true);
+    assert.equal(versions[1].state.notes, 'new');
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

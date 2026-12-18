@@ -63,7 +63,7 @@ Manager access ends after 5 minutes; employee access after 10 hours. Only one pe
 
 Staff are not told, but every change is recorded. **Flagged changes** lists every edit to a saved stay (except a normal checkout) and every manager change: who changed what, from what, to what, and when. Changes that may hide money are marked **High risk**: price adjusted by hand, total went down, checkout moved earlier, check-in moved later, cheaper room type, a checked-out stay reopened, an edit after the manager reviewed it, or an edit more than 24 hours after checkout. Rate changes and recovery-code use are also high risk. Choose **Mark reviewed** (with an optional note) once you have checked a change. Opening a stay as manager shows its full **Edit history**. Nothing in the history can be edited or deleted.
 
-On **Report**, the manager's CSV also includes a change section with paired **Before** and **After** rows for every edit to the reported stays, including edits made outside the checkout period. The stay ID links each pair to its revenue row. Old values that were never recorded are marked unavailable. Normal checkouts are listed but marked "No" under **Flagged**. Staff receive the revenue section only.
+On **Report**, the manager's CSV also includes a change section with the **Original** row followed by **Version 1**, **Version 2**, and so on for each reported stay, including edits made outside the checkout period. The stay ID links each version to its revenue row. Old values that were never recorded are marked unavailable. Normal checkouts are listed but marked "No" under **Flagged**. Staff receive the revenue section only.
 
 ## When something goes wrong
 

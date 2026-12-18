@@ -2,6 +2,13 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-18 — Show sequential stay versions in reports
+
+- **What:** Replaced before/after pairs in the manager's combined CSV with an original row followed by one numbered row per edit, grouped by stay. Stays without edits still have an original row (R8, R9).
+- **Why:** The manager wants to follow the record through its versions without repeated before/after rows.
+- **Architecture impact:** `reportHistory()` replays existing SQLite events in ID order per stay; `reportCsv()` localizes version labels and retains event, flag, and review information. Missing creation events and unrecorded fields are marked unavailable. No schema or pricing change.
+- **Docs updated:** `README.md`, `overview.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, this log.
+
 ## 2026-12-18 — Bundle revenue and change history
 
 - **What:** The manager's localized stay report includes paired before/after rows for every edit to its reported stays. Each section carries the stay ID, and histories include edits outside the checkout period. Employees still receive only the stay report (R8, R9).
