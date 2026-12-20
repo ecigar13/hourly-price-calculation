@@ -27,7 +27,7 @@ Read the "Browser" section of `docs/architecture/overview.md` first.
 - All user-facing text lives in `public/i18n.mjs` with the same keys in `messages.en` and `messages.vi` (`test/auth.test.mjs` checks this). Static text uses `data-i18n="key"` (put it on a `<span>` inside labels so inputs are not overwritten); dynamic text uses `t(key, params)`.
 - Show server errors by code: `errorText(error)` → `error.<CODE>`.
 - `applyLanguage()` must re-render every dynamic list when the language changes.
-- Default language: saved choice, then browser language, then Vietnamese (`pickLanguage()`).
+- Default language: honor a supported saved choice; otherwise use Vietnamese regardless of browser language (`pickLanguage()`).
 
 ## Docs to update
 

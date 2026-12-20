@@ -53,6 +53,7 @@ Manager access ends after 5 minutes; employee access after 10 hours. Only one pe
 
 ## Daily use
 
+- The app opens in Vietnamese unless you have already chosen English. Use the language button in the header to switch; the browser remembers your choice.
 - **Rooms** shows every room as vacant (green) or occupied (red, with check-in time and who checked in).
 - **Check in:** tap a vacant room. Check-in is filled with the current time; add drinks or notes and choose **Save stay**. A blank checkout keeps the stay open.
 - **Check out:** tap the occupied room. Checkout is filled with the current time; check the total and choose **Save stay**.

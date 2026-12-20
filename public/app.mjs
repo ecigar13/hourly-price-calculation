@@ -18,11 +18,11 @@ const adjustReason = byId('adjust-reason');
 const editedNightFields = new Set();
 const tabForStay = (stay) => stay?.pricing_mode === 'night' ? 'night' : 'stays';
 
-let lang = 'vi';
+let lang;
 try {
-  lang = pickLanguage(localStorage.getItem('lang'), navigator.languages ?? [navigator.language]);
+  lang = pickLanguage(localStorage.getItem('lang'));
 } catch {
-  lang = pickLanguage(null, navigator.languages ?? [navigator.language]);
+  lang = pickLanguage();
 }
 let vnd;
 let timeFormat;

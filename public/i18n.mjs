@@ -688,14 +688,8 @@ export function translate(lang, key, params = {}) {
   return text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match));
 }
 
-// Prefer the saved choice, then the browser language, then Vietnamese (the staff's language).
-export function pickLanguage(stored, preferred = []) {
-  if (isLanguage(stored)) return stored;
-  for (const tag of preferred) {
-    const base = String(tag).toLowerCase().split('-')[0];
-    if (isLanguage(base)) return base;
-  }
-  return 'vi';
+export function pickLanguage(stored) {
+  return isLanguage(stored) ? stored : 'vi';
 }
 
 // Errors carry a stable code; the server sends the code and the browser shows it in the chosen language.

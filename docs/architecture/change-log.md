@@ -2,6 +2,13 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-18 — Default the app to Vietnamese
+
+- **What:** The browser UI uses Vietnamese unless a supported language choice is already saved. The English toggle remains available, and source code and logs stay in English.
+- **Why:** The front desk should see Vietnamese on first use even if Windows or the browser prefers English.
+- **Architecture impact:** Browser language selection no longer reads browser preferences. The saved choice, translation dictionaries, API and database are unchanged.
+- **Docs updated:** `README.md`, `overview.md`, `browser-ui.instructions.md`, this log.
+
 ## 2026-12-18 — Build the Windows executable in CI
 
 - **What:** The GitHub Actions Windows job now runs `npm run build:exe` after tests and the architecture docs check on pull requests and pushes to `main`.

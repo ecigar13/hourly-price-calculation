@@ -88,7 +88,7 @@ Before a schema upgrade of a file database, `db.mjs` writes `hourly.db.before-v4
 ## Browser
 
 - `index.html` loads `app.mjs` as a module; no inline script or style (the CSP blocks them). New `public/` files must be added to the server's `assets` map.
-- **Language:** `pickLanguage()` uses the saved choice (`localStorage` key `lang`, the only thing stored in the browser), then the browser language, then Vietnamese. The header button switches language; every `data-i18n` element and the dynamic lists are re-rendered. Server errors arrive as `{ error, code, params }` and are shown with `translate(lang, 'error.' + code, params)`.
+- **Language:** `pickLanguage()` uses the saved choice (`localStorage` key `lang`, the only thing stored in the browser) if supported, otherwise Vietnamese regardless of browser language. The header button switches language; every `data-i18n` element and the dynamic lists are re-rendered. Server errors arrive as `{ error, code, params }` and are shown with `translate(lang, 'error.' + code, params)`.
 - **First run** (`GET /api/staff` → `setup: true`): name + PIN twice → QR code and key for the authenticator → 6-digit code → recovery code shown once with a "written down" checkbox → **Finish** creates the account and signs in.
 - **Sign-in:** staff pick their name and enter their PIN. When the manager's name is selected, the authenticator code field and **Forgot the manager PIN or lost the phone?** appear. Recovery asks for the manager name and recovery code, then repeats enrollment with a new PIN.
 - **PIN change:** a session flagged `must_change_pin` (legacy 4–8 digit employee PIN) shows only the new-PIN form.

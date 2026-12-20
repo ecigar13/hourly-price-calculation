@@ -47,10 +47,14 @@ test('every message exists in both languages and every error code used in code i
   for (const code of codes) assert.ok(messages.en[`error.${code}`], `missing error.${code}`);
 });
 
-test('the language follows the saved choice, then the browser, then Vietnamese', () => {
-  assert.equal(pickLanguage('en', ['vi-VN']), 'en');
-  assert.equal(pickLanguage(null, ['fr-FR', 'en-US']), 'en');
-  assert.equal(pickLanguage('xx', ['fr-FR']), 'vi');
+test('the language defaults to Vietnamese unless a supported choice is saved', () => {
+  assert.equal(pickLanguage('en'), 'en');
+  assert.equal(pickLanguage(null, ['en-US']), 'vi');
+  assert.equal(pickLanguage('xx'), 'vi');
+  assert.equal(pickLanguage(), 'vi');
+});
+
+test('translations interpolate parameters and AppError messages stay in English', () => {
   assert.equal(translate('vi', 'error.ROOM_OCCUPIED', { room: '302' }).includes('302'), true);
   assert.equal(translate('vi', 'missing.key'), 'missing.key');
   const error = new AppError('LOCKED', { minutes: 5 });
