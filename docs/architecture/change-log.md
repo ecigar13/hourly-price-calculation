@@ -2,6 +2,20 @@
 
 Newest first. Every change to the repository adds an entry (format in `architecture-sync.architecture.md`).
 
+## 2026-12-24 — Deploy rooms and rates with the executable
+
+- **What:** Bundled the documented double rooms (302 and 402) and established hourly rates. Room List and Rates are read-only; future builds can configure more rooms, hourly rates, and night cards (R7, R9, R11–R12, R19).
+- **Why:** The front desk should start with usable room and rate records and receive later changes by replacing the executable, without editing configuration in the app.
+- **Architecture impact:** Startup applies only newer configuration revisions to SQLite. Room and price updates are audited, changed rate cards append to history, and saved stays keep their recorded rate if their room and check-in are unchanged. Unlisted rooms and night cards from an existing database are preserved. No new schema version is needed.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, Copilot and scoped instructions, this log.
+
+## 2026-12-24 — Open the workspace without accounts
+
+- **What:** Removed account setup, sign-in, recovery and employee management. Anyone with access to the local app can use all tabs and edit stays, rooms, rates and hotel details (R8–R9, R11–R17, R19–R20).
+- **Why:** The front desk wants to open the app and make changes without creating accounts.
+- **Architecture impact:** Loopback binding and Host/Origin checks remain; there is no per-user authorization. Schema v5 backs up existing data, clears obsolete credentials from the active database, preserves named history and attributes new changes and reviews to the local workspace. Pricing and append-only audit rules are unchanged. Reports include change history for all users.
+- **Docs updated:** `README.md`, `overview.md`, `pricing.architecture.md`, `docs/project/hotel-room-rates.md`, `docs/project/glossary.md`, Copilot and scoped instructions, this log.
+
 ## 2026-12-18 — Default the app to Vietnamese
 
 - **What:** The browser UI uses Vietnamese unless a supported language choice is already saved. The English toggle remains available, and source code and logs stay in English.
@@ -100,7 +114,7 @@ Newest first. Every change to the repository adds an entry (format in `architect
   - MIT license; the repository is public.
 - **Why:** The user asked for these features after the design discussion: no involvement from the developer after installation, manager control over rates, rooms and hotel details, fraud detection through silent audit, two languages, double-click start, and an open-source release eligible for free code signing (SignPath Foundation).
 - **Architecture impact:**
-  - **New components:** `main.mjs` (startup, data location, port, browser), `auth.mjs` (scrypt, TOTP, recovery codes), `qr.mjs` (QR encoder), `log.mjs` (logs), `public/i18n.mjs` (texts and `AppError`), `scripts/build-exe.mjs`, `.github/workflows/release.yml`.
+  - **New components:** `main.mjs` (startup, data location, port, browser), auth.mjs (scrypt, TOTP, recovery codes; since removed), qr.mjs (QR encoder; since removed), `log.mjs` (logs), `public/i18n.mjs` (texts and `AppError`), `scripts/build-exe.mjs`, `.github/workflows/release.yml`.
   - **Server:** routes for setup/recovery/enrollment, rooms, rates, hotel, flags, support, client errors and about. Errors are now stable codes translated in the browser, and unexpected errors are logged with IDs. Edit history became manager-only.
   - **Database:** schema version 3 adds `rooms`, `rates`, `settings`, `admin_events`, `reviews`, manager security columns, stay adjustment and `rate_id`, and event flag/risk/source columns. The upgrade writes a backup copy first, seeds rooms from saved stays and rates from the old constants, and refuses databases from newer versions.
   - **Pricing:** `priceStay()` now takes a rate object; `rateAt()` selects it; `roomTypeFor()` and the hard-coded double-room list are gone.
@@ -132,7 +146,7 @@ Newest first. Every change to the repository adds an entry (format in `architect
 
 ## 2026-12-16 — Local SQLite database, staff PINs, audit log, and stay reports
 
-- **What:** Replaced Supabase with a local SQLite file (`data/hourly.db`) through Node's built-in `node:sqlite` (new `db.mjs`). Staff now sign in with a name and a 4–8 digit PIN, managed by the new `staff.mjs` CLI (`npm.cmd run staff -- ...`). Every create and edit appends a row to an append-only `stay_events` audit log, which the UI shows as **Edit history**. Added a CSV **Report** of stays checked out in any chosen period (`GET /api/report`). Removed the Supabase schema file (supabase/schema.sql) and renamed the Supabase instruction file to `database.instructions.md`.
+- **What:** Replaced Supabase with a local SQLite file (`data/hourly.db`) through Node's built-in `node:sqlite` (new `db.mjs`). Introduced staff sign-in with a name and 4–8 digit PIN and the staff.mjs CLI (both since removed). Every create and edit appends a row to an append-only `stay_events` audit log, which the UI shows as **Edit history**. Added a CSV **Report** of stays checked out in any chosen period (`GET /api/report`). Removed the Supabase schema file (supabase/schema.sql) and renamed the Supabase instruction file to `database.instructions.md`.
 - **Why:** The user asked to drop hosted databases, embed a SQL database locally, let staff export a daily report with a custom time period, and keep an audit log of who edited which stay.
 - **Architecture impact:**
   - **Data flow:** browser → local server → `db.mjs` → SQLite file. There is no network dependency and no external service.

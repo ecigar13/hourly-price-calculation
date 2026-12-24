@@ -34,7 +34,6 @@ input, select, textarea { display: block; width: 100%; min-width: 0; margin-top:
 textarea { resize: vertical; }
 button { cursor: pointer; color: white; background: #13664f; border: 1px solid #13664f; border-radius: 0.3rem; padding: 0.4rem 0.75rem; }
 button.secondary { color: #134d3f; background: #edf6f2; border-color: #8eaea1; }
-button.link { color: #134d3f; background: none; border: 0; padding: 0; text-decoration: underline; }
 button:disabled { cursor: default; opacity: 0.55; }
 :focus-visible { outline: 3px solid #347bd1; outline-offset: 2px; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; align-items: center; }
@@ -76,9 +75,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .tag.high { background: #d92d20; color: white; font-weight: 700; }
 .flag-list strong { margin-right: 0.4rem; }
 
-#qr svg { width: min(16rem, 100%); height: auto; display: block; margin: 0.5rem 0 1rem; border: 1px solid #ccded7; }
-#secret { word-break: break-all; font-size: 1rem; }
-.recovery { font: 700 1.3rem/1.4 ui-monospace, Consolas, monospace; letter-spacing: 0.05em; padding: 0.75rem; background: #fff8e1; border: 2px dashed #b7791f; border-radius: 0.5rem; text-align: center; }
 
 @media (max-width: 52rem) {
   .columns, .columns.even { grid-template-columns: minmax(0, 1fr); }

@@ -7,7 +7,7 @@ Use the **canonical term** in docs, comments, commit messages, and new UI text. 
 | Stay | One guest occupancy of one room, check-in to check-out. | Row in `stays`; `id` (UUID text) | Saved stays list item | booking, visit, session, row, transaction, entry |
 | Open stay | Stay with no check-out yet; guest is in-house. No total (R5). | `time_out IS NULL` | "Open" | in-house, active, ongoing |
 | Closed stay | Stay with a check-out time; priced. | `time_out IS NOT NULL` | — | completed, checked out |
-| Room | A room in the manager's room list; staff choose it, never type it (R11). | `rooms.number`; `stays.room` | "Room", **Room list** | room number |
+| Room | A room installed in the database from the deployment; agents choose it from a read-only list (R11). | `rooms.number`; `stays.room` | "Room", **Room list** | room number |
 | Room status | Whether a room has an open stay. | `listRooms()` → `stay` | **Rooms**: "Vacant" / "Occupied" | full / not full, availability |
 | Room not in use | Room that cannot receive new stays. | `rooms.active = 0` | "Not in use" | disabled, closed room |
 | Room type | Rate category of a room: `single` or `double` (R1). | `room_type` | "Single room" / "Double room" | room category |
@@ -15,7 +15,7 @@ Use the **canonical term** in docs, comments, commit messages, and new UI text. 
 | Check-out | End of a stay. | `time_out` (UTC ISO text, nullable) | "Checkout (Vietnam time)", **Now** | departure, time out |
 | Hourly rate | Pricing by billed hours. | `pricing_mode = 'hourly'` | **Stays** | day-use, short stay |
 | Rate | One row of the rate history for a pricing mode and room type, effective from a time (R12, R19). | `rates` table; `rateAt()`; `rate_id` on stays | **Rates** | price, rate card |
-| Rate history | All rates ever saved; append-only. | `rates` | "Rate history" | price changes |
+| Rate history | All deployed and historical rates; append-only. | `rates` | "Rate history" | price changes |
 | One-hour rate | Charge when billed hours = 1. | `one_hour` | "Stay of 1 hour" | single-hour price |
 | First-hour rate | First-hour charge when billed hours ≥ 2. | `first_hour` | "First hour of a longer stay" | base rate |
 | Additional-hour rate | Charge per billed hour after the first. | `additional_hour` | "Each additional hour" | extra-hour rate |
@@ -26,19 +26,15 @@ Use the **canonical term** in docs, comments, commit messages, and new UI text. 
 | Agreed total | Total entered by staff instead of the calculated total, with a reason (R13). | `adjusted_total`, `adjustment_reason` | **Adjust price**, "Agreed total", "Reason" | discount, override, price adjustment |
 | Folio total | Amount to collect: room charge + incidentals, or the agreed total (R4, R13). | `total` (JS), `total_price` (DB) | "Total" | total, bill, grand total |
 | Notes | Free text on a stay, ≤ 500 characters. | `notes` | "Notes" | comments, remarks |
-| Front-desk agent | Signed-in employee; all agents share all stays (R9). | Row in `staff` with `admin = 0`; `created_by` / `updated_by` | "Name", "PIN", **Sign in** | staff, employee, receptionist, user |
-| Manager | The one account that manages employees, rooms, rates and hotel details and reviews flagged changes (R9, R16). | `staff.admin = 1` | **Employees**, **Rates**, **Room list**, **Hotel**, **Flagged changes** | administrator, admin, owner, master user |
-| PIN | 6-digit code everyone signs in with; stored only as a scrypt hash. Older 4–8 digit PINs must be changed at the next sign-in. | `pin_hash`; `pinPattern` | "PIN (6 digits)" | password, passcode |
-| Authenticator | Phone app (for example Google or Microsoft Authenticator) that shows the manager's 6-digit sign-in code (R16). | `totp_secret`, `totp_step`; `auth.mjs` | "Code from authenticator app" | 2FA, OTP, TOTP, two-step code |
-| Recovery code | One-time code shown once at setup, used if the manager forgets the PIN or loses the phone (R16). | `recovery_hash`; `newRecoveryCode()` | "Recovery code" | backup code, reset code |
-| First-run setup | Screen that creates the manager on a new installation (R16). | `/api/setup/start`, `/api/enroll/*` | "Set up the manager account" | onboarding, initial setup |
-| Audit trail | Append-only record of every change: who, when, old and new values (R8). | `stay_events`, `admin_events` | **Edit history** (manager) | audit log, edit log, change history |
-| Flagged change | An audit event the manager should review (R14). | `stay_events.flagged = 1`, every `admin_events` row | **Flagged changes** | flag, alert, tagged change |
+| Front-desk agent | A person using the shared front-desk app; no account required (R9). | — | — | staff, employee, receptionist, user |
+| Local workspace | Fixed actor for new account-free changes, not a named account. | `localActorId`; referenced by `created_by`, `updated_by`, and the audit tables | Local workspace | local operator |
+| Audit trail | Append-only record of every change: actor, time, old and new values (R8). | `stay_events`, `admin_events` | **Edit history** | audit log, edit log, change history |
+| Flagged change | An audit event that warrants review (R14). | `stay_events.flagged = 1`, every `admin_events` row | **Flagged changes** | flag, alert, tagged change |
 | High risk | Flagged change with a risk reason, highlighted (R14). | `risk = 'high'`, `reasons` | "High risk" | suspicious, fraud warning |
-| Review | The manager's one-time acknowledgement of a flagged change (R15). | `reviews` | **Mark reviewed** | acknowledge, sign off |
+| Review | A one-time acknowledgement of a flagged change (R15). | `reviews` | **Mark reviewed** | acknowledge, sign off |
 | Hotel details | Hotel name and address shown in the header and reports (R17). | `settings` (`hotel_name`, `hotel_address`) | **Hotel** | property, branch |
 | Stay report | CSV of stays checked out in a chosen period, with totals. | `GET /api/report`; `reportCsv()` | **Report**, **Download CSV**, **Today** | daily report, export |
-| Change report | Manager-only section of the stay CSV containing the original and numbered versions of each reported stay. | `GET /api/report`; `reportHistory()` | **Download CSV** | audit report, diff, edit report |
+| Change report | Section of the stay CSV containing the original and numbered versions of each reported stay. | `GET /api/report`; `reportHistory()` | **Download CSV** | audit report, diff, edit report |
 | Support file | Text file with app version, counts and recent log lines for the developer. | `GET /api/support`; `log.mjs` | **Support**, **Download support file** | diagnostics, logs |
 | Error ID | Code like `E-20261216-A1B2C3` shown with unexpected errors and written to the log. | `logger.error()` | "error E-…" | error number |
 | Language | Vietnamese (`vi`) or English (`en`) UI text. | `public/i18n.mjs`; `localStorage` `lang` | "Tiếng Việt" / "English" | translation, i18n |

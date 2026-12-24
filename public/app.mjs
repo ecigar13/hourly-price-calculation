@@ -1,9 +1,8 @@
-import { localeFor, pickLanguage, translate } from './i18n.mjs';
+import { displayActor, localeFor, pickLanguage, translate } from './i18n.mjs';
 import { priceStay } from './pricing.mjs';
-import { maxRate, nightRateFields, rateAt, rateFields, roomTypes } from './rates.mjs';
+import { nightRateFields, rateAt, rateFields, roomTypes } from './rates.mjs';
 
 const byId = (id) => document.getElementById(id);
-const views = ['setup', 'enroll', 'sign-in', 'recover', 'pin-change', 'workspace'];
 const moneyFields = new Set(['surcharge', 'adjusted_total', 'room_price', 'total_price', ...rateFields,
   ...nightRateFields, ...nightRateFields.map((field) => `override_${field}`)]);
 const timeFields = new Set(['time_in', 'time_out']);
@@ -26,11 +25,7 @@ try {
 }
 let vnd;
 let timeFormat;
-let staffInfo = { names: [], manager: null, setup: false, hotel: { name: '', address: '' } };
-let token = null;
-let session = null;
-let sessionTimer;
-let enrollment = null;
+let hotel = { name: '', address: '' };
 let rooms = [];
 let rates = [];
 let stays = [];
@@ -41,6 +36,7 @@ let pricingMode = 'hourly';
 let requestCounter = 0;
 
 const t = (key, params) => translate(lang, key, params);
+const actor = (name) => displayActor(lang, name);
 
 class ApiError extends Error {
   constructor(code, params = {}, message = '') {
@@ -87,10 +83,8 @@ function button(text, onClick, className = 'secondary') {
 }
 
 async function request(path, { method = 'GET', body } = {}) {
-  const sent = token;
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
-  if (sent) headers.Authorization = `Bearer ${sent}`;
   let response;
   try {
     response = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
@@ -105,7 +99,6 @@ async function request(path, { method = 'GET', body } = {}) {
     detail = {};
   }
   const error = new ApiError(detail.code ?? 'unknown', detail.params ?? {}, detail.error);
-  if (response.status === 401 && sent && token === sent && !path.startsWith('/api/sign-in')) endSession(error);
   throw error;
 }
 
@@ -122,22 +115,15 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-// Runs an action with a status line; ignores results that arrive after the user signed out.
 async function run(statusId, action, { working = true } = {}) {
   const status = byId(statusId);
-  const sent = token;
   if (working) status.textContent = t('msg.working');
   try {
     const message = await action();
-    if (token === sent) status.textContent = message ?? '';
+    status.textContent = message ?? '';
   } catch (error) {
-    if (token === sent) status.textContent = errorText(error);
+    status.textContent = errorText(error);
   }
-}
-
-function show(view) {
-  for (const name of views) byId(name).hidden = name !== view;
-  byId('sign-out').hidden = view !== 'workspace' && view !== 'pin-change';
 }
 
 // ---------- Language ----------
@@ -147,21 +133,14 @@ function applyLanguage() {
   vnd = new Intl.NumberFormat(localeFor(lang), { style: 'currency', currency: 'VND' });
   timeFormat = new Intl.DateTimeFormat(localeFor(lang), { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' });
   for (const node of document.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
-  if (enrollment) byId('enroll-title').textContent = t(`enroll.title.${enrollment.kind}`);
-  byId('new-room-type').replaceChildren(...roomTypes.map((type) => new Option(t(`roomType.${type}`), type)));
   renderHotel();
-  if (token) {
-    renderAccountStatus();
-    renderRooms();
-    renderStays();
-    renderStayTitle();
-    preview();
-    if (session.admin) {
-      renderRates();
-      if (currentTab === 'flags') void loadFlags();
-      if (currentTab === 'employees') void manageEmployees();
-    }
-  }
+  renderRooms();
+  renderStays();
+  renderStayTitle();
+  preview();
+  renderRates();
+  if (editing) void loadHistory(editing.id);
+  if (currentTab === 'flags') void loadFlags();
 }
 
 byId('lang').addEventListener('click', () => {
@@ -175,265 +154,14 @@ byId('lang').addEventListener('click', () => {
 });
 
 function renderHotel() {
-  const { name, address } = staffInfo.hotel;
+  const { name, address } = hotel;
   byId('hotel-line').textContent = [name, address].filter(Boolean).join(' · ');
 }
 
-// ---------- Start, sign-in and setup ----------
-
-async function loadStaff() {
-  try {
-    staffInfo = await api('/api/staff');
-  } catch (error) {
-    byId('notice').textContent = errorText(error);
-    return;
-  }
-  renderHotel();
-  if (token || enrollment) return;
-  if (staffInfo.setup) {
-    show('setup');
-    byId('setup-name').focus();
-    return;
-  }
-  const select = byId('staff-name');
-  const selected = select.value;
-  select.replaceChildren(...staffInfo.names.map((name) => new Option(name, name, false, name === selected)));
-  updateSignInForm();
-  show('sign-in');
+function fillHotelForm() {
+  byId('hotel-name').value = hotel.name;
+  byId('hotel-address').value = hotel.address;
 }
-
-function updateSignInForm() {
-  const manager = Boolean(staffInfo.manager) && byId('staff-name').value === staffInfo.manager;
-  byId('code-label').hidden = !manager;
-  byId('code-hint').hidden = !manager;
-  byId('forgot').hidden = !staffInfo.manager;
-  byId('code').required = manager;
-}
-
-byId('staff-name').addEventListener('change', updateSignInForm);
-
-byId('sign-in-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const body = { name: byId('staff-name').value, pin: byId('pin').value, code: byId('code').value };
-  byId('pin').value = '';
-  byId('code').value = '';
-  void run('sign-in-status', async () => {
-    const result = await api('/api/sign-in', { method: 'POST', body });
-    if (result.enroll) {
-      startEnrollment('upgrade', result.enroll);
-      return '';
-    }
-    startSession(result);
-    return '';
-  });
-});
-
-byId('forgot').addEventListener('click', () => {
-  byId('recover-name').value = staffInfo.manager ?? '';
-  byId('recover-status').textContent = '';
-  show('recover');
-  byId('recover-code').focus();
-});
-
-byId('recover-back').addEventListener('click', () => {
-  byId('recover-form').reset();
-  void loadStaff();
-});
-
-byId('recover-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const body = { name: byId('recover-name').value, recovery_code: byId('recover-code').value };
-  void run('recover-status', async () => {
-    const result = await api('/api/recover/start', { method: 'POST', body });
-    byId('recover-form').reset();
-    startEnrollment('recover', result);
-    return '';
-  });
-});
-
-byId('setup-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const pin = byId('setup-pin').value;
-  if (pin !== byId('setup-pin2').value) {
-    byId('setup-status').textContent = t('msg.pinMismatch');
-    return;
-  }
-  void run('setup-status', async () => {
-    const result = await api('/api/setup/start', { method: 'POST', body: { name: byId('setup-name').value, pin } });
-    byId('setup-form').reset();
-    startEnrollment('setup', result);
-    return '';
-  });
-});
-
-function qrSvg(rows) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const size = rows.length + 8;
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'QR code');
-  const background = document.createElementNS(ns, 'rect');
-  background.setAttribute('width', size);
-  background.setAttribute('height', size);
-  background.setAttribute('fill', '#fff');
-  const path = document.createElementNS(ns, 'path');
-  let d = '';
-  rows.forEach((row, y) => {
-    for (let x = 0; x < row.length; x++) if (row[x] === '1') d += `M${x + 4} ${y + 4}h1v1h-1z`;
-  });
-  path.setAttribute('d', d);
-  path.setAttribute('fill', '#000');
-  svg.append(background, path);
-  return svg;
-}
-
-function startEnrollment(kind, details) {
-  enrollment = { kind, token: details.token, needPin: details.need_pin };
-  byId('enroll-title').textContent = t(`enroll.title.${kind}`);
-  byId('qr').replaceChildren(qrSvg(details.qr));
-  byId('secret').textContent = details.secret.replace(/(.{4})/g, '$1 ').trim();
-  byId('enroll-pin').hidden = !details.need_pin;
-  byId('enroll-pin1').required = details.need_pin;
-  byId('enroll-pin2').required = details.need_pin;
-  byId('enroll-form').reset();
-  byId('enroll-scan').hidden = false;
-  byId('enroll-recovery').hidden = true;
-  byId('recovery-saved').checked = false;
-  byId('recovery-code').textContent = '';
-  byId('enroll-status').textContent = '';
-  show('enroll');
-  byId(details.need_pin ? 'enroll-pin1' : 'enroll-code').focus();
-}
-
-function cancelEnrollment() {
-  enrollment = null;
-  byId('qr').replaceChildren();
-  byId('secret').textContent = '';
-  byId('recovery-code').textContent = '';
-  void loadStaff();
-}
-
-for (const node of document.querySelectorAll('.cancel-enroll')) node.addEventListener('click', cancelEnrollment);
-
-byId('enroll-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  if (!enrollment) return;
-  const pin = byId('enroll-pin1').value;
-  if (enrollment.needPin && pin !== byId('enroll-pin2').value) {
-    byId('enroll-status').textContent = t('msg.pinMismatch');
-    return;
-  }
-  const body = { token: enrollment.token, code: byId('enroll-code').value, ...(enrollment.needPin ? { pin } : {}) };
-  void run('enroll-status', async () => {
-    try {
-      const { recovery_code: code } = await api('/api/enroll/verify', { method: 'POST', body });
-      byId('enroll-form').reset();
-      byId('recovery-code').textContent = code;
-      byId('enroll-scan').hidden = true;
-      byId('enroll-recovery').hidden = false;
-      byId('recovery-saved').focus();
-      return '';
-    } catch (error) {
-      byId('enroll-code').value = '';
-      if (error.code === 'SETUP_EXPIRED' || error.code === 'TOO_MANY_ATTEMPTS') {
-        cancelEnrollment();
-        byId('notice').textContent = errorText(error);
-      }
-      throw error;
-    }
-  });
-});
-
-byId('enroll-finish').addEventListener('click', () => {
-  if (!enrollment) return;
-  if (!byId('recovery-saved').checked) {
-    byId('enroll-status').textContent = t('msg.mustSave');
-    return;
-  }
-  void run('enroll-status', async () => {
-    const result = await api('/api/enroll/finish', { method: 'POST', body: { token: enrollment.token } });
-    enrollment = null;
-    byId('recovery-code').textContent = '';
-    byId('qr').replaceChildren();
-    startSession(result);
-    return '';
-  });
-});
-
-// ---------- Session ----------
-
-function startSession(result) {
-  clearTimeout(sessionTimer);
-  token = result.token;
-  session = result;
-  byId('notice').textContent = '';
-  sessionTimer = setTimeout(() => endSession(new ApiError('SESSION_EXPIRED')), Math.max(0, result.expiresAt - Date.now()));
-  if (result.must_change_pin) {
-    byId('pin-form').reset();
-    byId('pin-status').textContent = '';
-    show('pin-change');
-    byId('new-own-pin').focus();
-    return;
-  }
-  for (const tab of document.querySelectorAll('[data-admin]')) tab.hidden = !result.admin;
-  renderAccountStatus();
-  show('workspace');
-  showStay(null);
-  setReportToday();
-  selectTab('rooms');
-  void loadRates();
-  void refreshStays();
-  if (result.admin) void loadFlags();
-}
-
-function renderAccountStatus() {
-  if (!session) return;
-  const minutes = Math.max(0, Math.round((session.expiresAt - Date.now()) / 60_000));
-  byId('account-status').textContent = `${t('msg.signedIn', { name: session.name })}${session.admin ? ` ${t('msg.managerSession', { minutes })}` : ''}`;
-}
-
-function endSession(error) {
-  clearTimeout(sessionTimer);
-  token = null;
-  session = null;
-  editing = null;
-  rooms = [];
-  stays = [];
-  rates = [];
-  editedNightFields.clear();
-  ++requestCounter;
-  for (const id of ['room-grid', 'stays', 'audit', 'flag-list', 'rate-forms', 'rate-history', 'room-list', 'employee']) byId(id).replaceChildren();
-  for (const id of ['stay-form', 'employee-form', 'hotel-form', 'pin-form']) byId(id).reset();
-  byId('flag-count').hidden = true;
-  for (const node of document.querySelectorAll('#workspace [role="status"]')) node.textContent = '';
-  byId('sign-in-status').textContent = error ? errorText(error) : t('msg.signedOut');
-  void loadStaff();
-}
-
-byId('sign-out').addEventListener('click', async () => {
-  const pending = api('/api/sign-out', { method: 'POST' });
-  endSession(null);
-  try {
-    await pending;
-  } catch {
-    // The tab is already cleared; the server session ends at its expiry.
-  }
-});
-
-byId('pin-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const pin = byId('new-own-pin').value;
-  if (pin !== byId('new-own-pin2').value) {
-    byId('pin-status').textContent = t('msg.pinMismatch');
-    return;
-  }
-  void run('pin-status', async () => {
-    const result = await api('/api/pin', { method: 'POST', body: { pin } });
-    startSession(result);
-    return '';
-  });
-});
 
 // ---------- Tabs ----------
 
@@ -458,11 +186,7 @@ function selectTab(name) {
   if (name === 'flags') void loadFlags();
   if (name === 'rates') void loadRates();
   if (name === 'room-list') void loadRooms();
-  if (name === 'employees') void manageEmployees();
-  if (name === 'hotel') {
-    byId('hotel-name').value = staffInfo.hotel.name;
-    byId('hotel-address').value = staffInfo.hotel.address;
-  }
+  if (name === 'hotel') fillHotelForm();
 }
 
 for (const tab of document.querySelectorAll('#tabs [data-tab]')) tab.addEventListener('click', () => selectTab(tab.dataset.tab));
@@ -470,16 +194,16 @@ for (const tab of document.querySelectorAll('#tabs [data-tab]')) tab.addEventLis
 // ---------- Rooms ----------
 
 async function loadRooms() {
-  const sent = token;
   try {
     const list = await api('/api/rooms');
-    if (token !== sent) return;
     rooms = list;
     renderRooms();
     preview();
     byId('rooms-status').textContent = '';
+    byId('room-list-status').textContent = '';
   } catch (error) {
-    if (token === sent) byId('rooms-status').textContent = errorText(error);
+    byId('rooms-status').textContent = errorText(error);
+    byId('room-list-status').textContent = errorText(error);
   }
 }
 
@@ -492,7 +216,7 @@ function renderRooms() {
       element('strong', { text: entry.number }),
       element('span', { text: t(`roomType.${entry.room_type}`) }),
       element('span', { className: 'state', text: t(entry.stay ? 'rooms.occupied' : 'rooms.vacant') }),
-      ...(entry.stay ? [element('small', { text: t('rooms.since', { time: showTime(entry.stay.time_in), name: entry.stay.created_by }) })] : []));
+      ...(entry.stay ? [element('small', { text: t('rooms.since', { time: showTime(entry.stay.time_in), name: actor(entry.stay.created_by) }) })] : []));
     tile.addEventListener('click', () => openRoom(entry));
     return element('li', {}, tile);
   }));
@@ -502,7 +226,7 @@ function renderRooms() {
   room.replaceChildren(new Option(t('stay.chooseRoom'), ''), ...choices.map((entry) => new Option(entry.number, entry.number)));
   room.value = choices.some((entry) => entry.number === selected) ? selected : '';
 
-  if (session?.admin) renderRoomList();
+  renderRoomList();
 }
 
 async function openRoom(entry) {
@@ -530,32 +254,11 @@ async function openRoom(entry) {
 byId('rooms-refresh').addEventListener('click', () => void loadRooms());
 
 function renderRoomList() {
-  byId('room-list').replaceChildren(...rooms.map((entry) => {
-    const type = element('select', { attrs: { 'aria-label': `${t('field.roomType')} ${entry.number}` } },
-      ...roomTypes.map((value) => new Option(t(`roomType.${value}`), value, false, value === entry.room_type)));
-    const active = element('input', { attrs: { type: 'checkbox', 'aria-label': `${t('roomList.inUse')} ${entry.number}` } });
-    active.checked = entry.active;
-    const save = button(t('roomList.save'), () => void run('room-list-status', async () => {
-      await api('/api/rooms', { method: 'POST', body: { action: 'update', number: entry.number, room_type: type.value, active: active.checked } });
-      await loadRooms();
-      return t('msg.saved');
-    }));
-    return element('li', {}, element('strong', { text: entry.number }), type,
-      element('label', { className: 'check' }, active, ` ${t('roomList.inUse')}`), save);
-  }));
+  byId('room-list').replaceChildren(...rooms.map((entry) => element('li', {},
+    element('strong', { text: entry.number }),
+    element('span', { text: t(`roomType.${entry.room_type}`) }),
+    element('span', { text: t(entry.active ? 'roomList.inUse' : 'roomList.notInUse') }))));
 }
-
-byId('room-add-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const body = { action: 'add', number: byId('new-room').value, room_type: byId('new-room-type').value };
-  void run('room-list-status', async () => {
-    rooms = await api('/api/rooms', { method: 'POST', body });
-    byId('new-room').value = '';
-    renderRooms();
-    byId('new-room').focus();
-    return t('msg.saved');
-  });
-});
 
 // ---------- Stays ----------
 
@@ -587,7 +290,9 @@ function preview() {
   const data = draft();
   const type = data.room ? roomTypeOf(data.room) : null;
   const night = data.pricing_mode === 'night';
-  const rate = type && data.time_in ? rateAt(rates, type, data.time_in, data.pricing_mode) : null;
+  const savedRate = editing && data.room === editing.room && data.time_in === editing.time_in &&
+    rates.find((rate) => rate.id === editing.rate_id);
+  const rate = savedRate || (type && data.time_in ? rateAt(rates, type, data.time_in, data.pricing_mode) : null);
   byId('night-prices').hidden = !night;
   const showNightRates = night && rate && data.time_out && data.time_out >= data.time_in;
   for (const field of nightRateFields) {
@@ -652,8 +357,8 @@ function showStay(stay) {
   renderStayTitle();
   byId('save-status').textContent = '';
   byId('audit').replaceChildren();
-  byId('history-panel').hidden = !(stay && session?.admin);
-  if (stay && session?.admin) void loadHistory(stay.id);
+  byId('history-panel').hidden = !stay;
+  if (stay) void loadHistory(stay.id);
   preview();
 }
 
@@ -677,7 +382,7 @@ async function loadHistory(id) {
     const events = await api(`/api/stays/${id}/history`);
     if (ticket !== requestCounter || editing?.id !== id) return;
     byId('audit').replaceChildren(...events.map((event) => element('li', { className: event.risk === 'high' ? 'high' : '' },
-      element('strong', { text: `${showTime(event.at)} · ${t(event.action === 'created' ? 'history.created' : 'history.edited', { name: event.staff })}` }),
+      element('strong', { text: `${showTime(event.at)} · ${t(event.action === 'created' ? 'history.created' : 'history.edited', { name: actor(event.staff) })}` }),
       ...event.reasons.map((reason) => element('span', { className: 'tag', text: t(`reason.${reason}`) })),
       changeList(event.changes, event.action === 'created'))));
     byId('audit-status').textContent = '';
@@ -687,15 +392,13 @@ async function loadHistory(id) {
 }
 
 async function refreshStays() {
-  const sent = token;
   byId('stays-status').textContent = t('msg.loading');
   try {
     const list = await api('/api/stays');
-    if (token !== sent) return;
     stays = list;
     renderStays();
   } catch (error) {
-    if (token === sent) byId('stays-status').textContent = errorText(error);
+    byId('stays-status').textContent = errorText(error);
   }
 }
 
@@ -703,8 +406,8 @@ function renderStays() {
   const visible = stays.filter((stay) => tabForStay(stay) === (pricingMode === 'night' ? 'night' : 'stays'));
   byId('stays').replaceChildren(...visible.map((stay) => {
     const end = stay.time_out ? `${showTime(stay.time_out)} · ${vnd.format(stay.total_price)}` : t('saved.open');
-    const by = stay.updated_by === stay.created_by ? t('saved.by', { name: stay.created_by })
-      : t('saved.editedBy', { created: stay.created_by, updated: stay.updated_by });
+    const by = stay.updated_by === stay.created_by ? t('saved.by', { name: actor(stay.created_by) })
+      : t('saved.editedBy', { created: actor(stay.created_by), updated: actor(stay.updated_by) });
     const edit = button(t('btn.edit'), () => {
       if (busy) return;
       showStay(stay);
@@ -741,19 +444,18 @@ byId('refresh').addEventListener('click', () => void refreshStays());
 
 stayForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!token || busy) return;
+  if (busy) return;
   busy = true;
   byId('stay-fields').disabled = true;
   const target = editing;
-  const sent = token;
   void run('save-status', async () => {
     try {
       const stay = await api(target ? `/api/stays/${target.id}` : '/api/stays', { method: target ? 'PATCH' : 'POST', body: draft() });
-      if (sent !== token || stay.pricing_mode !== pricingMode) return '';
+      if (stay.pricing_mode !== pricingMode) return '';
       showStay(stay);
       void refreshStays();
       void loadRooms();
-      if (session?.admin) void loadFlags();
+      void loadFlags();
       return stay.time_out ? t('msg.savedTotal', { total: vnd.format(stay.total_price) }) : t('msg.savedOpen');
     } finally {
       busy = false;
@@ -809,22 +511,19 @@ function updateFlagCount(count) {
 }
 
 async function loadFlags() {
-  if (!session?.admin) return;
-  const sent = token;
   try {
     const { items, unreviewed } = await api(`/api/flags?all=${byId('flags-all').checked ? 1 : 0}`);
-    if (token !== sent) return;
     updateFlagCount(unreviewed);
     byId('flag-list').replaceChildren(...items.map(renderFlag));
     byId('flags-status').textContent = items.length ? '' : t('flags.empty');
   } catch (error) {
-    if (token === sent) byId('flags-status').textContent = errorText(error);
+    byId('flags-status').textContent = errorText(error);
   }
 }
 
 function renderFlag(item) {
   const created = item.action === 'created' || item.action === 'room_added';
-  const heading = element('strong', { text: `${showTime(item.at)} · ${item.staff} · ${t(`action.${item.action}`)}${item.subject ? ` · ${item.kind === 'stay' ? `${t('field.room')} ` : ''}${item.subject}` : ''}` });
+  const heading = element('strong', { text: `${showTime(item.at)} · ${actor(item.staff)} · ${t(`action.${item.action}`)}${item.subject ? ` · ${item.kind === 'stay' ? `${t('field.room')} ` : ''}${item.subject}` : ''}` });
   const parts = [heading];
   if (item.risk === 'high') parts.push(element('span', { className: 'tag high', text: t('flags.high') }));
   for (const reason of item.reasons) parts.push(element('span', { className: 'tag', text: t(`reason.${reason}`) }));
@@ -832,7 +531,7 @@ function renderFlag(item) {
   parts.push(changeList(item.changes, created));
   const actions = element('div', { className: 'actions' });
   if (item.reviewed_at) {
-    actions.append(element('span', { className: 'hint', text: `${t('flags.reviewed', { name: item.reviewed_by, time: showTime(item.reviewed_at) })}${item.review_note ? ` — ${item.review_note}` : ''}` }));
+    actions.append(element('span', { className: 'hint', text: `${t('flags.reviewed', { name: actor(item.reviewed_by), time: showTime(item.reviewed_at) })}${item.review_note ? ` — ${item.review_note}` : ''}` }));
   } else {
     const note = element('input', { attrs: { maxlength: '300', placeholder: t('flags.note'), 'aria-label': t('flags.note') } });
     actions.append(note, button(t('flags.review'), () => void run('flags-status', async () => {
@@ -860,94 +559,39 @@ byId('flags-all').addEventListener('change', () => void loadFlags());
 // ---------- Rates ----------
 
 async function loadRates() {
-  const sent = token;
   try {
     const result = await api('/api/rates');
-    if (token !== sent) return;
     rates = [...result.rates, ...result.night_rates];
+    byId('rates-status').textContent = '';
     preview();
-    if (session?.admin) renderRates();
+    renderRates();
   } catch (error) {
-    if (token === sent) byId('rates-status').textContent = errorText(error);
+    byId('rates-status').textContent = errorText(error);
   }
 }
 
 function renderRates() {
   const now = new Date().toISOString();
   const fieldLabels = { one_hour: 'field.oneHour', first_hour: 'field.firstHour', additional_hour: 'field.additionalHour' };
-  byId('rate-forms').replaceChildren(...['hourly', 'night'].flatMap((mode) => roomTypes.map((type) => {
+  byId('rate-cards').replaceChildren(...['hourly', 'night'].flatMap((mode) => roomTypes.map((type) => {
     const night = mode === 'night';
-    const current = rateAt(rates, type, now, mode) ?? {};
-    const form = element('form', { className: 'card' }, element('h3', { text: `${t(`pricingMode.${mode}`)} · ${t(`roomType.${type}`)}` }));
-    const inputs = {};
-    for (const field of night ? nightRateFields : rateFields) {
-      inputs[field] = element('input', { attrs: { type: 'number', min: '0', max: String(maxRate), step: '1', required: '' } });
-      inputs[field].value = current[field] ?? '';
-      form.append(element('label', {}, element('span', { text: t(fieldLabels[field] ?? `change.${field}`) }), ' ', inputs[field]));
-    }
-    const reason = element('input', { attrs: { maxlength: '200' } });
-    form.append(element('label', {}, element('span', { text: t('field.reason') }), ' ', reason),
-      element('button', { text: t('rates.save'), attrs: { type: 'submit' } }));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const body = { room_type: type, reason: reason.value, pricing_mode: mode };
-      for (const [field, input] of Object.entries(inputs)) body[field] = input.valueAsNumber;
-      void run('rates-status', async () => {
-        await api('/api/rates', { method: 'POST', body });
-        await loadRates();
-        void loadFlags();
-        return t('msg.saved');
-      });
-    });
-    return form;
+    const current = rateAt(rates, type, now, mode);
+    const card = element('section', { className: 'card' }, element('h3', { text: `${t(`pricingMode.${mode}`)} · ${t(`roomType.${type}`)}` }));
+    const fields = night ? nightRateFields : rateFields;
+    card.append(current ? element('dl', {}, ...fields.flatMap((field) => [
+      element('dt', { text: t(fieldLabels[field] ?? `change.${field}`) }),
+      element('dd', { text: vnd.format(current[field]) }),
+    ])) : element('p', { className: 'hint', text: t('rates.notConfigured') }));
+    return card;
   })));
   byId('rate-history').replaceChildren(...[...rates].sort((a, b) => b.effective_from.localeCompare(a.effective_from) || b.id - a.id).map((rate) => element('li', {},
     element('span', { text: `${t(`pricingMode.${rate.pricing_mode}`)} · ${t(`roomType.${rate.room_type}`)}: ${rate.pricing_mode === 'night'
       ? nightRateFields.map((field) => `${t(`change.${field}`)}: ${vnd.format(rate[field])}`).join(' / ')
       : `${vnd.format(rate.one_hour)} / ${vnd.format(rate.first_hour)} + ${vnd.format(rate.additional_hour)}`}` }),
     element('span', { className: 'hint', text: rate.created_by
-      ? `${t('rates.since', { time: showTime(rate.effective_from) })} · ${rate.created_by}${rate.reason ? ` · ${rate.reason}` : ''}`
+      ? `${t('rates.since', { time: showTime(rate.effective_from) })} · ${actor(rate.created_by)}${rate.reason ? ` · ${rate.reason}` : ''}`
       : t('rates.start') }))));
 }
-
-// ---------- Employees ----------
-
-function updateEmployeeForm() {
-  const action = byId('employee-action').value;
-  for (const [id, enabled] of [['new-name', action === 'add'], ['employee', action !== 'add'], ['new-pin', action === 'add' || action === 'pin']]) {
-    byId(id).disabled = !enabled;
-    byId(`${id}-label`).hidden = !enabled;
-  }
-  byId('new-pin').value = '';
-}
-
-async function manageEmployees(body) {
-  const sent = token;
-  byId('apply-employee').disabled = true;
-  try {
-    const employees = await api('/api/employees', body ? { method: 'POST', body } : {});
-    if (token !== sent) return;
-    byId('employee').replaceChildren(...employees.map(({ name, active }) => new Option(active ? name : t('employees.disabled', { name }), name)));
-    if (body) {
-      byId('employee-status').textContent = t('employees.savedFor', { name: body.name });
-      byId('new-name').value = '';
-      void loadFlags();
-    } else if (!employees.length) byId('employee-status').textContent = t('msg.noStaff');
-  } catch (error) {
-    if (token === sent) byId('employee-status').textContent = errorText(error);
-  } finally {
-    byId('apply-employee').disabled = false;
-  }
-}
-
-byId('employee-action').addEventListener('change', updateEmployeeForm);
-byId('employee-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const action = byId('employee-action').value;
-  const name = byId(action === 'add' ? 'new-name' : 'employee').value;
-  void manageEmployees({ action, name, pin: byId('new-pin').value });
-  byId('new-pin').value = '';
-});
 
 // ---------- Hotel ----------
 
@@ -955,7 +599,7 @@ byId('hotel-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const body = { name: byId('hotel-name').value, address: byId('hotel-address').value };
   void run('hotel-status', async () => {
-    staffInfo.hotel = await api('/api/hotel', { method: 'POST', body });
+    hotel = await api('/api/hotel', { method: 'POST', body });
     renderHotel();
     void loadFlags();
     return t('msg.saved');
@@ -981,5 +625,14 @@ window.addEventListener('error', (event) => void reportBrowserError(event.error 
 window.addEventListener('unhandledrejection', (event) => void reportBrowserError(event.reason, 'promise'));
 
 applyLanguage();
-updateEmployeeForm();
-void loadStaff();
+showStay(null);
+setReportToday();
+selectTab('rooms');
+void loadRates();
+void refreshStays();
+void loadFlags();
+void run('notice', async () => {
+  hotel = await api('/api/hotel');
+  renderHotel();
+  if (currentTab === 'hotel' && !byId('hotel-name').value && !byId('hotel-address').value) fillHotelForm();
+}, { working: false });

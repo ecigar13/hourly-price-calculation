@@ -14,8 +14,8 @@ Before changing how a stay is priced, read `docs/architecture/pricing.architectu
 
 `public/rates.mjs` owns starting rates, rate validation, and rate selection (`rateAt()`). `public/pricing.mjs` owns the calculation (`priceStay()`): billed hours, room charge, and total. The browser preview and `createStay()` / `updateStay()` in `db.mjs` call both modules, and `db.mjs` stores `rate_id`, `billed_hours`, `room_price` and `total_price`. Do not duplicate rates or formulas in the browser, API, or SQL.
 
-- Current rates are data in the `rates` table, changed by the manager in the app (R12). Do not hard-code rates; `defaultRates` only seeds new databases.
-- A stay always uses the rate in force at its check-in. Never reprice existing stays with a newer rate.
+- `hotel-config.mjs` supplies deployed cards. A higher revision appends changed cards to the `rates` table on startup (R12). Do not duplicate rates or make the configuration editable in the app.
+- For an existing stay with the same room and check-in, use its saved rate ID. A changed room or check-in selects by check-in time; never reprice existing stays merely because a new configuration was installed.
 - An agreed total (R13) replaces only `total_price`; keep `room_price` as calculated.
 
 When you change the grace minutes, the rounding rule, or the room types:

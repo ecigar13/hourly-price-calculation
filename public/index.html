@@ -17,106 +17,21 @@
         </div>
         <div class="header-actions">
           <button type="button" id="lang" class="secondary" data-i18n="lang.switch"></button>
-          <button type="button" id="sign-out" class="secondary" data-i18n="nav.signOut" hidden></button>
         </div>
       </header>
       <p id="notice" role="alert"></p>
 
-      <section id="setup" class="narrow" hidden aria-labelledby="setup-title">
-        <h2 id="setup-title" data-i18n="setup.title"></h2>
-        <p data-i18n="setup.intro"></p>
-        <form id="setup-form">
-          <label><span data-i18n="field.yourName"></span> <input id="setup-name" maxlength="40" autocomplete="name" required></label>
-          <label><span data-i18n="field.pin"></span> <input id="setup-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
-          <label><span data-i18n="field.pinAgain"></span> <input id="setup-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
-          <button type="submit" data-i18n="setup.next"></button>
-        </form>
-        <p id="setup-status" role="status"></p>
-      </section>
-
-      <section id="enroll" class="narrow" hidden aria-labelledby="enroll-title">
-        <h2 id="enroll-title"></h2>
-        <div id="enroll-scan">
-          <p data-i18n="enroll.scan"></p>
-          <div id="qr"></div>
-          <p><span data-i18n="enroll.manual"></span> <code id="secret"></code></p>
-          <form id="enroll-form">
-            <div id="enroll-pin" hidden>
-              <p data-i18n="enroll.needPin"></p>
-              <label><span data-i18n="field.newPin"></span> <input id="enroll-pin1" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6"></label>
-              <label><span data-i18n="field.pinAgain"></span> <input id="enroll-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6"></label>
-            </div>
-            <label><span data-i18n="field.code"></span> <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
-            <div class="actions">
-              <button type="submit" data-i18n="enroll.verify"></button>
-              <button type="button" class="secondary cancel-enroll" data-i18n="enroll.cancel"></button>
-            </div>
-          </form>
-        </div>
-        <div id="enroll-recovery" hidden>
-          <h3 data-i18n="enroll.recoveryTitle"></h3>
-          <p data-i18n="enroll.recoveryHelp"></p>
-          <p id="recovery-code" class="recovery"></p>
-          <label class="check"><input type="checkbox" id="recovery-saved"> <span data-i18n="enroll.saved"></span></label>
-          <div class="actions">
-            <button type="button" id="enroll-finish" data-i18n="enroll.finish"></button>
-            <button type="button" class="secondary cancel-enroll" data-i18n="enroll.cancel"></button>
-          </div>
-        </div>
-        <p id="enroll-status" role="status"></p>
-      </section>
-
-      <section id="sign-in" class="narrow" hidden aria-labelledby="sign-in-title">
-        <h2 id="sign-in-title" data-i18n="signIn.title"></h2>
-        <form id="sign-in-form">
-          <label><span data-i18n="field.name"></span> <select id="staff-name" required></select></label>
-          <label><span data-i18n="field.pin"></span> <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,8}" maxlength="8" required></label>
-          <label id="code-label" hidden><span data-i18n="field.code"></span> <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>
-          <p id="code-hint" class="hint" data-i18n="signIn.codeHint" hidden></p>
-          <button type="submit" id="sign-in-button" data-i18n="signIn.submit"></button>
-        </form>
-        <button type="button" id="forgot" class="link" data-i18n="signIn.forgot" hidden></button>
-        <p id="sign-in-status" role="status"></p>
-      </section>
-
-      <section id="recover" class="narrow" hidden aria-labelledby="recover-title">
-        <h2 id="recover-title" data-i18n="recover.title"></h2>
-        <p data-i18n="recover.intro"></p>
-        <form id="recover-form">
-          <label><span data-i18n="field.name"></span> <input id="recover-name" maxlength="40" required></label>
-          <label><span data-i18n="field.recoveryCode"></span> <input id="recover-code" autocomplete="off" maxlength="40" required></label>
-          <div class="actions">
-            <button type="submit" data-i18n="recover.submit"></button>
-            <button type="button" id="recover-back" class="secondary" data-i18n="recover.back"></button>
-          </div>
-        </form>
-        <p id="recover-status" role="status"></p>
-      </section>
-
-      <section id="pin-change" class="narrow" hidden aria-labelledby="pin-title">
-        <h2 id="pin-title" data-i18n="pin.title"></h2>
-        <p data-i18n="pin.intro"></p>
-        <form id="pin-form">
-          <label><span data-i18n="field.newPin"></span> <input id="new-own-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
-          <label><span data-i18n="field.pinAgain"></span> <input id="new-own-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required></label>
-          <button type="submit" data-i18n="pin.submit"></button>
-        </form>
-        <p id="pin-status" role="status"></p>
-      </section>
-
-      <div id="workspace" hidden>
-        <p id="account-status" class="hint" role="status"></p>
+      <div id="workspace">
         <nav id="tabs" role="tablist">
           <button type="button" role="tab" data-tab="rooms" data-i18n="tab.rooms"></button>
           <button type="button" role="tab" data-tab="stays" data-i18n="tab.stays"></button>
           <button type="button" role="tab" data-tab="night" data-i18n="tab.night"></button>
           <button type="button" role="tab" data-tab="report" data-i18n="tab.report"></button>
-          <button type="button" role="tab" data-tab="flags" data-admin><span data-i18n="tab.flags"></span> <span id="flag-count" class="badge" hidden></span></button>
-          <button type="button" role="tab" data-tab="rates" data-admin data-i18n="tab.rates"></button>
-          <button type="button" role="tab" data-tab="room-list" data-admin data-i18n="tab.roomList"></button>
-          <button type="button" role="tab" data-tab="employees" data-admin data-i18n="tab.employees"></button>
-          <button type="button" role="tab" data-tab="hotel" data-admin data-i18n="tab.hotel"></button>
-          <button type="button" role="tab" data-tab="support" data-admin data-i18n="tab.support"></button>
+          <button type="button" role="tab" data-tab="flags"><span data-i18n="tab.flags"></span> <span id="flag-count" class="badge" hidden></span></button>
+          <button type="button" role="tab" data-tab="rates" data-i18n="tab.rates"></button>
+          <button type="button" role="tab" data-tab="room-list" data-i18n="tab.roomList"></button>
+          <button type="button" role="tab" data-tab="hotel" data-i18n="tab.hotel"></button>
+          <button type="button" role="tab" data-tab="support" data-i18n="tab.support"></button>
         </nav>
 
         <section id="panel-rooms" role="tabpanel" data-panel="rooms">
@@ -130,7 +45,7 @@
           <p id="rooms-status" role="status"></p>
         </section>
 
-        <div id="panel-stays" data-panel="stays" class="columns" role="tabpanel">
+        <div id="panel-stays" data-panel="stays" class="columns" role="tabpanel" hidden>
           <section aria-labelledby="stay-title">
             <h2 id="stay-title"></h2>
             <form id="stay-form">
@@ -205,7 +120,7 @@
           </div>
         </div>
 
-        <section id="panel-report" role="tabpanel" data-panel="report" class="narrow">
+        <section id="panel-report" role="tabpanel" data-panel="report" class="narrow" hidden>
           <h2 data-i18n="report.title"></h2>
           <p class="hint" data-i18n="report.intro"></p>
           <form id="report-form">
@@ -217,12 +132,10 @@
             </div>
           </form>
           <p id="report-status" role="status"></p>
-          <div data-admin hidden>
-            <p class="hint" data-i18n="report.changesHint"></p>
-          </div>
+          <p class="hint" data-i18n="report.changesHint"></p>
         </section>
 
-        <section id="panel-flags" role="tabpanel" data-panel="flags">
+        <section id="panel-flags" role="tabpanel" data-panel="flags" hidden>
           <h2 data-i18n="flags.title"></h2>
           <p class="hint" data-i18n="flags.intro"></p>
           <label class="check"><input type="checkbox" id="flags-all"> <span data-i18n="flags.showAll"></span></label>
@@ -230,47 +143,23 @@
           <ol id="flag-list" class="flag-list"></ol>
         </section>
 
-        <section id="panel-rates" role="tabpanel" data-panel="rates">
+        <section id="panel-rates" role="tabpanel" data-panel="rates" hidden>
           <h2 data-i18n="rates.title"></h2>
           <p class="hint" data-i18n="rates.intro"></p>
-          <div id="rate-forms" class="columns even"></div>
+          <div id="rate-cards" class="columns even"></div>
           <p id="rates-status" role="status"></p>
           <h3 data-i18n="rates.history"></h3>
           <ol id="rate-history" class="list"></ol>
         </section>
 
-        <section id="panel-room-list" role="tabpanel" data-panel="room-list">
+        <section id="panel-room-list" role="tabpanel" data-panel="room-list" hidden>
           <h2 data-i18n="roomList.title"></h2>
           <p class="hint" data-i18n="roomList.intro"></p>
-          <form id="room-add-form" class="inline">
-            <label><span data-i18n="roomList.number"></span> <input id="new-room" maxlength="30" required></label>
-            <label><span data-i18n="field.roomType"></span> <select id="new-room-type"></select></label>
-            <button type="submit" data-i18n="roomList.add"></button>
-          </form>
           <p id="room-list-status" role="status"></p>
           <ul id="room-list" class="list"></ul>
         </section>
 
-        <section id="panel-employees" role="tabpanel" data-panel="employees" class="narrow">
-          <h2 data-i18n="employees.title"></h2>
-          <form id="employee-form">
-            <label><span data-i18n="employees.action"></span> <select id="employee-action">
-              <option value="add" data-i18n="employees.add"></option>
-              <option value="pin" data-i18n="employees.pin"></option>
-              <option value="disable" data-i18n="employees.disable"></option>
-              <option value="enable" data-i18n="employees.enable"></option>
-            </select></label>
-            <label id="new-name-label"><span data-i18n="employees.newName"></span> <input id="new-name" maxlength="40" required></label>
-            <label id="employee-label" hidden><span data-i18n="employees.employee"></span> <select id="employee" required disabled></select></label>
-            <label id="new-pin-label"><span data-i18n="field.newPin"></span>
-              <input id="new-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]{6}" maxlength="6" required>
-            </label>
-            <button id="apply-employee" data-i18n="employees.apply"></button>
-          </form>
-          <p id="employee-status" role="status"></p>
-        </section>
-
-        <section id="panel-hotel" role="tabpanel" data-panel="hotel" class="narrow">
+        <section id="panel-hotel" role="tabpanel" data-panel="hotel" class="narrow" hidden>
           <h2 data-i18n="hotel.title"></h2>
           <p class="hint" data-i18n="hotel.intro"></p>
           <form id="hotel-form">
@@ -281,7 +170,7 @@
           <p id="hotel-status" role="status"></p>
         </section>
 
-        <section id="panel-support" role="tabpanel" data-panel="support" class="narrow">
+        <section id="panel-support" role="tabpanel" data-panel="support" class="narrow" hidden>
           <h2 data-i18n="support.title"></h2>
           <p data-i18n="support.intro"></p>
           <button type="button" id="download-support" data-i18n="support.download"></button>

@@ -13,7 +13,7 @@ if (major < 26 || (major === 26 && minor < 9)) {
 }
 
 const files = [
-  'main.mjs', 'server.mjs', 'db.mjs', 'auth.mjs', 'qr.mjs', 'log.mjs', 'package.json',
+  'main.mjs', 'server.mjs', 'db.mjs', 'hotel-config.mjs', 'log.mjs', 'package.json',
   ...readdirSync(join(root, 'public')).map((name) => `public/${name}`),
 ];
 const dist = join(root, 'dist');

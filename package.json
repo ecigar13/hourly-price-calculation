@@ -1,13 +1,12 @@
 {
   "name": "hourly-price-calculation",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=22.13.0" },
   "scripts": {
     "start": "node --env-file-if-exists=.env main.mjs",
-    "staff": "node --env-file-if-exists=.env staff.mjs",
     "test": "node --test",
     "build:exe": "node scripts/build-exe.mjs",
     "check:docs": "node scripts/check-docs.mjs --staged",

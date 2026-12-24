@@ -1,6 +1,6 @@
 export const roomTypes = ['single', 'double'];
 
-// Seeds the rate history; the manager edits live rates in the app.
+// Baseline hourly card and legacy migration fallback; deployed rates are in hotel-config.mjs.
 export const defaultRates = {
   single: { one_hour: 100_000, first_hour: 100_000, additional_hour: 30_000 },
   double: { one_hour: 130_000, first_hour: 130_000, additional_hour: 40_000 },

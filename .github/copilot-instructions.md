@@ -4,9 +4,9 @@
 
 ## What this repo is
 
-An open-source (MIT) offline app for one Windows PC that replaces the "Da Lan 1" Google Sheets room timesheet. Staff sign in with their name and 6-digit PIN (the manager also uses an authenticator code), pick rooms from a room list, record check-in/checkout and drinks/surcharges; the app calculates the hourly room price from the manager's rate history, stores everything in a local SQLite file, records every change silently and flags it for the manager, and exports CSV reports. The UI is Vietnamese and English. The hotel runs a single `HourlyPriceCalculation.exe` (Node.js Single Executable Application). No npm dependencies — plain Node.js (>= 22.13 to run, 26.9+ to build the `.exe`) and browser ES modules.
+An open-source (MIT) offline app for one Windows PC that replaces the "Da Lan 1" Google Sheets room timesheet. Anyone using the local workspace can pick rooms, record check-in/checkout and drinks/surcharges, change settings, review audit history and export CSV reports without signing in. The app prices stays from the rate history and stores records and changes in a local SQLite file. The UI is Vietnamese and English. The hotel runs a single `HourlyPriceCalculation.exe` (Node.js Single Executable Application). No npm dependencies — plain Node.js (>= 22.13 to run, 26.9+ to build the `.exe`) and browser ES modules.
 
-- Run: `npm.cmd start` → http://127.0.0.1:3000 (data in `data/hourly.db`). The first start shows the manager setup screen.
+- Run: `npm.cmd start` → http://127.0.0.1:3000 (data in `data/hourly.db`). The workspace opens directly.
 - Test: `npm.cmd test` (Node's built-in `node --test`)
 - Build the `.exe`: `npm.cmd run build:exe` → `dist/HourlyPriceCalculation.exe`; a `v*` tag publishes it through `.github/workflows/release.yml`.
 
@@ -27,8 +27,8 @@ Understand the repository from the docs first; read code only for the files you 
    - Rates and pricing (`public/rates.mjs`, `public/pricing.mjs`, pricing in `db.mjs`) → `pricing.instructions.md`
    - Local server/API (`server.mjs`) → `local-server.instructions.md`
    - Browser UI and languages (`public/`) → `browser-ui.instructions.md`
-   - Database, audit log, and staff (`db.mjs`, `staff.mjs`) → `database.instructions.md`
-   - Sign-in security, authenticator, QR and logs (`auth.mjs`, `qr.mjs`, `log.mjs`) → `security.instructions.md`
+   - Database, deployed room/rate configuration and audit trail (`db.mjs`, `hotel-config.mjs`) → `database.instructions.md`
+   - Local trust boundary and logs (`log.mjs`, `test/i18n.test.mjs`) → `security.instructions.md`
    - Startup, `.exe` packaging and releases (`main.mjs`, `scripts/build-exe.mjs`, the release workflow) → `packaging.instructions.md`
    - Docs checks, hooks and AI instructions (`scripts/check-docs.mjs`, `.githooks/`, `.github/hooks/`, `docs/architecture/`) → `docs-sync.instructions.md`
 4. `docs/architecture/pricing.architecture.md` whenever a price, rounding rule, room type, or time zone is involved.
@@ -50,5 +50,5 @@ Every change to this repository must leave the architecture documentation accura
 - Instructions for AI agents live under `.github/instructions/` (see `copilot.instructions.md` there).
 - Keep the app dependency-free unless a dependency is clearly justified; record that decision in the change log.
 - Code, identifiers, logs and docs are English. Every user-facing string goes in both dictionaries of `public/i18n.mjs`; errors are `AppError` codes. Amounts are whole VND; times are entered in Vietnam time (UTC+7).
-- Business rules and permissions are enforced on the server, never only in the UI (future AI clients will use the same API).
+- Business rules are enforced on the server, never only in the UI (future AI clients will use the same API). Access is local-only and account-free.
 - Never commit `.env`, the `data/` folder (the live database), `dist/`, staff PINs, authenticator secrets or recovery codes.

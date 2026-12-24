@@ -12,7 +12,7 @@ const walk = (dir) => readdirSync(join(root, dir), { withFileTypes: true }).flat
   return entry.isDirectory() ? walk(path) : [path];
 });
 
-const sourceFiles = ['main.mjs', 'server.mjs', 'db.mjs', 'auth.mjs', 'qr.mjs', 'log.mjs', 'staff.mjs', 'package.json', '.env.example',
+const sourceFiles = ['main.mjs', 'server.mjs', 'db.mjs', 'hotel-config.mjs', 'log.mjs', 'package.json', '.env.example',
   'LICENSE', ...walk('public'), ...walk('test'), ...walk('scripts'), ...walk('.github/workflows'), ...walk('.github/hooks'), ...walk('.githooks')];
 const docs = ['AGENTS.md', 'README.md', ...walk('.github'), ...walk('docs')].filter((path) => path.endsWith('.md'));
 

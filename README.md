@@ -1,6 +1,6 @@
 # Hourly Price Calculation
 
-A free, open-source app for a small hotel's front desk on one Windows PC. Staff sign in with their name and PIN, tap a room to check guests in and out, add drinks and surcharges, and the app calculates the hourly room price. The manager sets room rates, the room list and the hotel details, and sees every change staff make to saved stays. Everything stays on the PC; no internet connection is needed. The app is in Vietnamese and English.
+A free, open-source app for a small hotel’s front desk on one Windows PC. Check guests in and out and review changes without accounts or sign-in. Rooms and rates are bundled with the app. Everything stays on the PC; the app is available in Vietnamese and English.
 
 ## Install and start (hotel PC)
 
@@ -12,7 +12,7 @@ Windows may warn that the app is from an unknown publisher until the release is 
 
 GitHub Actions also checks that the `.exe` builds on pull requests and pushes to `main`, but those builds are not published. Use **Releases** for hotel installs.
 
-Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v4-….db` for the night-rate upgrade). There is no automatic backup; copy that folder if you want one. See [Where the data is stored](#where-the-data-is-stored).
+Data is stored in `%LOCALAPPDATA%\HourlyPriceCalculation\hourly.db`, not inside the `.exe`, so you can replace the `.exe` with a newer version and keep every record. Before a newer version changes the database layout it saves a copy next to it (`hourly.db.before-v5-….db` for the account-free upgrade). There is no automatic backup; copy that folder if you want one. See [Where the data is stored](#where-the-data-is-stored).
 
 ## Where the data is stored
 
@@ -25,31 +25,18 @@ When the app starts, `main.mjs` chooses the database file in this order and prin
 The same folder also holds:
 
 - `hourly.db-wal` and `hourly.db-shm`: SQLite working files. Recent changes may still be in the `-wal` file, so to copy the data, stop the app and copy all `hourly.db*` files together.
-- `hourly.db.before-v4-<time>.db`: the automatic copy made before upgrading to database version 4.
+- `hourly.db.before-v5-<time>.db`: the automatic copy made before upgrading to database version 5.
 - `logs\`: daily log files (`app-YYYY-MM-DD.log`, kept 14 days).
 
-The manager's support file (**Support** → **Download support file**) also shows the data file and logs folder.
+The support file (**Support** → **Download support file**) also shows the data file and logs folder.
 
-**Replacing the `.exe` keeps every sign-in working.** Staff names, PIN hashes, the manager's authenticator secret and the recovery code hash are all stored in `hourly.db`, not in the `.exe`. After an update, everyone signs in with the same PIN and the same authenticator app; only the current session ends, because restarting the app signs everyone out. This holds as long as the new `.exe` runs under the **same Windows user** (`%LOCALAPPDATA%` is per user). If you move to another Windows user or another PC, stop the app and copy the whole `HourlyPriceCalculation` folder to the new user's `%LOCALAPPDATA%` first. Otherwise the app starts empty and shows the manager setup screen again.
+**Replacing the `.exe` keeps your records.** Run the updated app under the same Windows user to keep using the same data folder. To move to another Windows user or PC, stop the app and copy the `HourlyPriceCalculation` folder into the new user's `%LOCALAPPDATA%` first. The v5 upgrade preserves historical names and clears old credentials from the active database. Pre-upgrade backups may still contain them; keep those files private.
 
-## First start: create the manager
+## Front-desk setup
 
-The first time the app opens it asks for the manager account:
+The app opens directly to **Rooms**. On a fresh install, rooms **302** and **402** are already set up as double rooms, with the hourly rates below. No night prices are bundled until the hotel's amounts are provided. If you already have a database, unlisted rooms and existing night cards are kept.
 
-1. Enter the manager's name and a 6-digit PIN twice.
-2. Install an authenticator app on the manager's phone (Google Authenticator, Microsoft Authenticator or similar), scan the QR code, and type the 6-digit code it shows.
-3. The app shows a **recovery code** once. Write it on paper and keep it safe, tick the box, and choose **Finish**.
-
-From then on the manager signs in with the PIN **and** the current code from the phone. If the manager forgets the PIN or loses the phone, choose **Forgot the manager PIN or lost the phone?** on the sign-in screen and enter the recovery code; the app then asks for a new PIN, a new authenticator and gives a new recovery code. Every recovery shows up in **Flagged changes**.
-
-Then the manager:
-
-- **Hotel:** enters the hotel name and address (shown at the top of the app and in every report).
-- **Room list:** adds each room with its type (single or double). Rooms cannot be renamed or deleted; mark a room as not in use instead.
-- **Employees:** adds each employee with their own 6-digit PIN, resets PINs, disables or re-enables employees.
-- **Rates:** sets hourly and night rates separately for single and double rooms. Before staff use **Night Rate**, enter the nightly price, early check-in hourly fee, and late checkout hourly fee for each room type. All three are blank until configured; enter 0 for no charge.
-
-Manager access ends after 5 minutes; employee access after 10 hours. Only one person is signed in at a time, so sign out at every handover. Five wrong PINs or codes lock that name for 5 minutes.
+**Room list** and **Rates** are read-only. Staff can still record stays and edit the hotel name and address under **Hotel**.
 
 ## Daily use
 
@@ -58,26 +45,26 @@ Manager access ends after 5 minutes; employee access after 10 hours. Only one pe
 - **Check in:** tap a vacant room. Check-in is filled with the current time; add drinks or notes and choose **Save stay**. A blank checkout keeps the stay open.
 - **Check out:** tap the occupied room. Checkout is filled with the current time; check the total and choose **Save stay**.
 - **Adjust price:** if the agreed total differs from the calculated total, open **Adjust price** on a checked-out stay and enter the agreed total and a reason.
-- **Stays** lists hourly stays; **Night Rate** creates and lists night stays. Choose **Edit** to correct a record. All staff share both lists. An occupied room tile opens the checkout on the stay's pricing tab.
-- Once both times are entered on **Night Rate**, the app fills the nightly, early and late rates. Staff can edit any of them (clear a field to restore the suggestion). Saving flags any rate override for the manager with the field name, suggested rate and saved rate. Unsaved changes do not create audit entries.
-- **Report:** choose **From** and **To** (Vietnam time), or **Today**, then **Download CSV**. The file lists every stay checked out in that period with prices, notes, who checked it in and who last edited it, then totals. It opens in Excel and uses the language currently chosen.
+- **Stays** lists hourly stays; **Night Rate** creates and lists night stays. Choose **Edit** to correct a record. Everyone shares both lists. An occupied room tile opens the checkout on the stay's pricing tab.
+- Once both times are entered on **Night Rate**, the app fills the nightly, early and late rates. Staff can edit any of them (clear a field to restore the suggestion). Saving flags any rate override with the field name, suggested rate and saved rate. Unsaved changes do not create audit entries.
+- **Report:** choose **From** and **To** (Vietnam time), or **Today**, then **Download CSV**. The file lists every stay checked out in that period with prices, notes, check-in and edit attribution, then totals. It opens in Excel and uses the language currently chosen.
 - **Tiếng Việt / English** in the top corner switches the language.
 
-## What the manager sees
+## Change history
 
-Staff are not told, but every change is recorded. **Flagged changes** lists every edit to a saved stay (except a normal checkout) and every manager change: who changed what, from what, to what, and when. Changes that may hide money are marked **High risk**: price adjusted by hand, total went down, checkout moved earlier, check-in moved later, cheaper room type, a checked-out stay reopened, an edit after the manager reviewed it, or an edit more than 24 hours after checkout. Rate changes and recovery-code use are also high risk. Choose **Mark reviewed** (with an optional note) once you have checked a change. Opening a stay as manager shows its full **Edit history**. Nothing in the history can be edited or deleted.
+**Flagged changes** lists flagged stay edits and settings changes. A normal checkout is recorded in the stay's **Edit history** but is not flagged. Changes that can affect revenue, including manual adjustments, lower totals and rate changes, are marked **High risk**. Anyone can mark an event reviewed with an optional note. History and reviews cannot be edited or deleted through the app. New entries are attributed to **Local workspace**, not to a person.
 
-On **Report**, the manager's CSV also includes a change section with the **Original** row followed by **Version 1**, **Version 2**, and so on for each reported stay, including edits made outside the checkout period. The stay ID links each version to its revenue row. Old values that were never recorded are marked unavailable. Normal checkouts are listed but marked "No" under **Flagged**. Staff receive the revenue section only.
+The **Report** CSV includes each reported stay's **Original** row followed by numbered versions, including edits outside the checkout period. Stay IDs link the versions to their revenue rows. Old values that were never recorded are marked unavailable.
 
 ## When something goes wrong
 
-Unexpected problems show a message with an error ID such as `E-20261216-A1B2C3`, and are written to the `logs` folder next to the database. The manager can open **Support** → **Download support file** and send that file to the developer. It contains the app version, record counts and recent error messages, never PINs, codes or stay details. Nothing is sent automatically.
+Unexpected problems show a message with an error ID such as `E-20261216-A1B2C3`, and are written to the `logs` folder next to the database. Open **Support** → **Download support file** and send that file to the developer. It contains the app version, record counts and recent error messages, never PINs, codes or stay details. Nothing is sent automatically.
 
 ## How prices are calculated
 
 Take the number of whole elapsed hours. Add one hour **only when the leftover time is more than 14 minutes**. That includes the first 14 minutes of a stay: at exactly 14 minutes the room charge is zero. At one billed hour, use the one-hour rate; at two or more, use the first-hour rate plus the additional-hour rate for each remaining billed hour. Drinks and other surcharges are added after the room charge.
 
-Starting rates (the manager can change them on **Rates**):
+Bundled starting hourly rates:
 
 | Room | One billed hour | First hour of a longer stay | Each additional billed hour |
 | --- | ---: | ---: | ---: |
@@ -90,11 +77,13 @@ For example, 1h 14m in a single room is 100,000 VND; 1h 15m is 130,000 VND befor
 
 ## Protecting the data
 
-The PINs and the authenticator protect the app, not the database file. Anyone who can use the Windows account running the app can copy or change the file. If that matters, run the app under a separate Windows account and give employees a standard account without access to `%LOCALAPPDATA%\HourlyPriceCalculation` of the app's account.
+The app listens only on the hotel PC (`127.0.0.1`). Anyone who can access the running app can view records, make changes and download reports. Restrict access to the PC and protect the data and backup folders with Windows account permissions.
 
 ## For developers
 
-For future pricing changes, [`public/rates.mjs`](public/rates.mjs) owns starting rates and rate lookup; [`public/pricing.mjs`](public/pricing.mjs) owns the billing formula used by both the browser preview and the server. To change rates for an existing hotel, use the app's **Rates** tab instead.
+To deploy room or price changes, edit [`hotel-config.mjs`](hotel-config.mjs), increase `revision`, rebuild with `npm.cmd run build:exe`, then replace the `.exe` while the app is stopped. Add room entries or set `active: false` to retire one; omitting a room leaves existing databases unchanged. Set whole-VND hourly rates in `hourly`, or add a `single` or `double` card with `nightly`, `early_hour`, and `late_hour` under `night`. An omitted night card leaves any existing card intact. The new executable applies the change once on startup and retains previous rates and stays. New prices apply to check-ins from the moment the new `.exe` first starts. Existing stays keep their rate if their room and check-in are unchanged.
+
+[`public/rates.mjs`](public/rates.mjs) owns baseline rates and rate lookup; [`public/pricing.mjs`](public/pricing.mjs) owns the shared billing formula.
 
 Requires Node.js 22.13 or newer (Node.js 26.9 or newer to build the `.exe`). There are no npm dependencies.
 
@@ -103,8 +92,6 @@ npm.cmd start          # http://127.0.0.1:3000, data in data\hourly.db (see .env
 npm.cmd test           # Node's built-in test runner
 npm.cmd run build:exe  # dist\HourlyPriceCalculation.exe
 ```
-
-`npm.cmd run staff -- init "<name>"` creates the manager from a terminal instead of the first-run screen; the manager adds the authenticator at first sign-in.
 
 On pull requests and pushes to `main`, `.github/workflows/release.yml` runs tests, checks architecture docs, and builds the `.exe` on a standard GitHub-hosted Windows runner. Pushing a `v*` tag such as `v2.0.0` tests the tagged code, then builds and publishes the `.exe` in a GitHub release.
 

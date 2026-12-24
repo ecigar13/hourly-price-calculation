@@ -3,14 +3,15 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { hashSecret, legacyPinPattern, normalizeRecoveryCode, pinPattern, secretMatches } from './auth.mjs';
-import { AppError } from './public/i18n.mjs';
+import { hotelConfig } from './hotel-config.mjs';
+import { AppError, localActorName } from './public/i18n.mjs';
 import { priceStay } from './public/pricing.mjs';
 import {
   defaultRates, isPricingMode, isRateAmount, isRoomType, isValidRate, nightRateFields, rateAt, rateFields, roomTypes,
 } from './public/rates.mjs';
 
-export const schemaVersion = 4;
+export const schemaVersion = 5;
+export const localActorId = -1;
 export const defaultDatabasePath = fileURLToPath(new URL('./data/hourly.db', import.meta.url));
 const overrideFields = nightRateFields.map((field) => `override_${field}`);
 const computedUnits = ['billed_hours', 'nights', 'early_hours', 'late_hours'];
@@ -162,27 +163,32 @@ const stayColumns = `s.id, ${auditedFields.map((field) => `s.${field}`).join(', 
 
 const plainText = (value, max) => typeof value === 'string' && [...value].length <= max && !/\p{Cc}/u.test(value);
 
-export function normalizeStaffName(name) {
-  const trimmed = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
-  if (!trimmed || !plainText(trimmed, 40)) throw new AppError('NAME_FORMAT');
-  return trimmed;
-}
-
-export function normalizeRoomNumber(number) {
-  const trimmed = typeof number === 'string' ? number.trim() : '';
-  if (!trimmed || !plainText(trimmed, 30)) throw new AppError('ROOM_NUMBER_FORMAT');
-  return trimmed;
-}
-
-export function hashPin(pin) {
-  if (typeof pin !== 'string' || !pinPattern.test(pin)) throw new AppError('PIN_FORMAT');
-  return hashSecret(pin);
-}
-
-const dummyHash = hashSecret('000000');
 const byRoomNumber = (a, b) => a.number.localeCompare(b.number, undefined, { numeric: true, sensitivity: 'base' });
+const configRevisionKey = 'hotel_config_revision';
 
-export function openDatabase(path = defaultDatabasePath, { now = () => new Date() } = {}) {
+function validateHotelConfig({ revision, rooms, hourly, night }) {
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new Error('Invalid hotel configuration revision.');
+  const numbers = new Set();
+  for (const { number, room_type, active = true } of rooms) {
+    if (!plainText(number, 30) || !number || number.trim() !== number || !isRoomType(room_type) || typeof active !== 'boolean') {
+      throw new Error(`Invalid hotel room configuration: ${number}.`);
+    }
+    const key = number.toLowerCase();
+    if (numbers.has(key)) throw new Error(`Duplicate configured room: ${number}.`);
+    numbers.add(key);
+  }
+  for (const type of roomTypes) {
+    if (!isValidRate(hourly[type]) || (Object.hasOwn(night, type) && !isValidRate(night[type], nightRateFields))) {
+      throw new Error(`Invalid hotel rate configuration for ${type} rooms.`);
+    }
+  }
+  if ([...Object.keys(hourly), ...Object.keys(night)].some((type) => !isRoomType(type))) {
+    throw new Error('Invalid room type in hotel rate configuration.');
+  }
+}
+
+export function openDatabase(path = defaultDatabasePath, { now = () => new Date(), configuration = hotelConfig } = {}) {
+  validateHotelConfig(configuration);
   const file = path !== ':memory:';
   if (file) mkdirSync(dirname(resolve(path)), { recursive: true });
   const db = new DatabaseSync(path);
@@ -220,7 +226,7 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
         const insertRate = db.prepare(`insert into rates (room_type, one_hour, first_hour, additional_hour,
           effective_from, created_by, created_at) values (?, ?, ?, ?, '1970-01-01T00:00:00.000Z', null, ?)`);
         for (const type of roomTypes) {
-          const rate = defaultRates[type];
+          const rate = version === 0 ? configuration.hourly[type] : defaultRates[type];
           insertRate.run(type, rate.one_hour, rate.first_hour, rate.additional_hour, at);
         }
         // Rooms already used by saved stays become the starting room list, with their latest saved room type.
@@ -231,6 +237,11 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
         db.exec('update stays set rate_id = (select id from rates where rates.room_type = stays.room_type order by id limit 1)');
       }
       if (version < 4) db.exec(schemaV4);
+      if (version < 5) {
+        db.exec("update staff set active = 0, pin_hash = '', totp_secret = null, totp_step = 0, recovery_hash = null");
+        db.prepare("insert into staff (id, name, pin_hash, active, created_at) values (?, ?, '', 0, ?)")
+          .run(localActorId, localActorName, now().toISOString());
+      }
       db.exec(`${deleteGuards} pragma user_version = ${schemaVersion};`);
     });
   } catch (error) {
@@ -240,27 +251,12 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
 
   const plain = (row) => row && { ...row };
   const statements = {
-    staffByName: db.prepare(`select id, name, pin_hash, active, admin, revision, totp_secret, totp_step, recovery_hash
-      from staff where name = ?`),
-    staffById: db.prepare('select id, name, active, admin, revision, totp_secret, totp_step from staff where id = ?'),
-    adminRow: db.prepare('select id, name from staff where admin = 1'),
-    listStaff: db.prepare('select name, active from staff where admin = 0 order by name collate nocase'),
-    activeNames: db.prepare('select name from staff where active = 1 order by name collate nocase'),
-    addStaff: db.prepare(`insert into staff (name, pin_hash, created_at, admin, totp_secret, totp_step, recovery_hash)
-      values (?, ?, ?, ?, ?, ?, ?)`),
-    setPin: db.prepare('update staff set pin_hash = ?, revision = revision + 1 where name = ? and admin = 0'),
-    setOwnPin: db.prepare('update staff set pin_hash = ?, revision = revision + 1 where id = ?'),
-    setActive: db.prepare('update staff set active = ?, revision = revision + 1 where name = ? and admin = 0 and active != ?'),
-    employeeByName: db.prepare('select id, name, active from staff where name = ? and admin = 0'),
-    setSecurity: db.prepare(`update staff set pin_hash = coalesce(?, pin_hash), totp_secret = ?, totp_step = ?,
-      recovery_hash = ?, revision = revision + 1 where id = ? and admin = 1`),
-    useTotpStep: db.prepare('update staff set totp_step = ? where id = ? and totp_step < ?'),
     rooms: db.prepare(`select r.id, r.number, r.room_type, r.active, s.id as stay_id, s.time_in as stay_time_in,
       c.name as stay_created_by from rooms r
       left join stays s on s.room = r.number collate nocase and s.time_out is null
       left join staff c on c.id = s.created_by order by r.id, s.time_in`),
     roomByNumber: db.prepare('select id, number, room_type, active from rooms where number = ?'),
-    addRoom: db.prepare('insert into rooms (number, room_type, active, created_at) values (?, ?, 1, ?)'),
+    addRoom: db.prepare('insert into rooms (number, room_type, active, created_at) values (?, ?, ?, ?)'),
     updateRoom: db.prepare('update rooms set room_type = ?, active = ? where id = ?'),
     rates: db.prepare(`select r.id, r.room_type, r.one_hour, r.first_hour, r.additional_hour, r.effective_from,
       r.pricing_mode, r.nightly, r.early_hour, r.late_hour, r.reason, f.name as created_by from rates r left join staff f on f.id = r.created_by
@@ -313,7 +309,7 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     stayEventFlagged: db.prepare('select 1 from stay_events where id = ? and flagged = 1'),
     adminEventExists: db.prepare('select 1 from admin_events where id = ?'),
     insertReview: db.prepare('insert into reviews (kind, event_id, staff_id, note, at) values (?, ?, ?, ?, ?)'),
-    counts: db.prepare(`select (select count(*) from staff) as staff, (select count(*) from rooms) as rooms,
+    counts: db.prepare(`select (select count(*) from rooms) as rooms,
       (select count(*) from stays) as stays, (select count(*) from stay_events) as stay_events,
       (select count(*) from admin_events) as admin_events`),
   };
@@ -324,15 +320,48 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     statements.insertAdminEvent.run(staffId, action, subject, JSON.stringify(changes), risk, JSON.stringify(reasons), source, at);
   }
 
-  function insertStaff(name, pinHash, admin, security = {}) {
-    const clean = normalizeStaffName(name);
-    if (statements.staffByName.get(clean)) throw new AppError('NAME_TAKEN');
-    const { lastInsertRowid } = statements.addStaff.run(clean, pinHash, now().toISOString(), admin,
-      security.totpSecret ?? null, security.totpStep ?? 0, security.recoveryHash ?? null);
-    return { id: Number(lastInsertRowid), name: clean };
-  }
-
   const allRates = () => statements.rates.all().map(plain);
+
+  try {
+    transaction(() => {
+      const applied = Number(statements.setting.get(configRevisionKey)?.value ?? 0);
+      if (configuration.revision <= applied) return;
+      const at = now().toISOString();
+      for (const { number, room_type, active = true } of configuration.rooms) {
+        const room = statements.roomByNumber.get(number);
+        const changes = {};
+        if (room?.room_type !== room_type) changes.room_type = { from: room?.room_type ?? null, to: room_type };
+        if (!room || Boolean(room.active) !== active) changes.active = { from: room ? Boolean(room.active) : null, to: active };
+        if (!Object.keys(changes).length) continue;
+        if (room) statements.updateRoom.run(room_type, Number(active), room.id);
+        else statements.addRoom.run(number, room_type, Number(active), at);
+        const cheaper = changes.room_type?.from === 'double';
+        logAdmin(localActorId, room ? 'room_updated' : 'room_added', room?.number ?? number, changes, at,
+          { risk: cheaper ? 'high' : 'normal', reasons: cheaper ? ['cheaper_room'] : [], source: 'config' });
+      }
+
+      const history = allRates();
+      for (const mode of ['hourly', 'night']) {
+        const night = mode === 'night';
+        const fields = night ? nightRateFields : rateFields;
+        for (const [type, rate] of Object.entries(configuration[mode])) {
+          const latest = history.findLast((row) => row.room_type === type && row.pricing_mode === mode);
+          const changes = Object.fromEntries(fields.filter((field) => latest?.[field] !== rate[field])
+            .map((field) => [field, { from: latest?.[field] ?? null, to: rate[field] }]));
+          if (!Object.keys(changes).length) continue;
+          // If the PC clock moved back, the new card must still supersede the previous latest card.
+          const effective = latest && latest.effective_from > at ? latest.effective_from : at;
+          statements.addRate.run(type, ...rateFields.map((field) => night ? 0 : rate[field]),
+            effective, localActorId, at, '', mode, ...nightRateFields.map((field) => night ? rate[field] : null));
+          logAdmin(localActorId, 'rate_changed', type, changes, at, { risk: 'high', reasons: ['rate_changed'], source: 'config' });
+        }
+      }
+      statements.putSetting.run(configRevisionKey, String(configuration.revision));
+    });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 
   function priced(data, previous) {
     const room = statements.roomByNumber.get(data.room);
@@ -343,7 +372,9 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     const room_type = sameRoom ? previous.room_type : room.room_type;
     const pricing_mode = data.pricing_mode ?? previous?.pricing_mode ?? 'hourly';
     if (!isPricingMode(pricing_mode) || (previous && pricing_mode !== previous.pricing_mode)) throw new AppError('BAD_PRICING_MODE');
-    const rate = rateAt(allRates(), room_type, data.time_in, pricing_mode);
+    const rates = allRates();
+    const savedRate = sameRoom && data.time_in === previous.time_in && rates.find((rate) => rate.id === previous.rate_id);
+    const rate = savedRate || rateAt(rates, room_type, data.time_in, pricing_mode);
     const adjusted = data.adjusted_total ?? null;
     const overrides = {};
     for (const field of nightRateFields) {
@@ -400,102 +431,6 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
     schemaVersion: () => db.prepare('pragma user_version').get().user_version,
     counts: () => plain(statements.counts.get()),
 
-    hasAdmin: () => Boolean(statements.adminRow.get()),
-    adminName: () => statements.adminRow.get()?.name ?? null,
-    bootstrapAdmin(name, { pin, pinHash, totpSecret = null, totpStep = 0, recoveryHash = null, source = 'ui' }) {
-      const hash = pinHash ?? hashPin(pin);
-      return transaction(() => {
-        if (statements.adminRow.get()) throw new AppError('SETUP_DONE');
-        const admin = insertStaff(name, hash, 1, { totpSecret, totpStep, recoveryHash });
-        logAdmin(admin.id, 'manager_created', admin.name, {}, now().toISOString(), { source });
-        return admin;
-      });
-    },
-    setManagerSecurity(staffId, { pinHash = null, totpSecret, totpStep, recoveryHash }, action, source = 'ui') {
-      return transaction(() => {
-        const admin = statements.adminRow.get();
-        if (!admin || admin.id !== staffId) throw new AppError('ADMIN_REQUIRED');
-        statements.setSecurity.run(pinHash, totpSecret, totpStep, recoveryHash, staffId);
-        const recovered = action === 'manager_recovered';
-        logAdmin(staffId, action, admin.name, pinHash ? { pin: { from: null, to: 'changed' } } : {},
-          now().toISOString(), { risk: recovered ? 'high' : 'normal', reasons: recovered ? ['manager_recovered'] : [], source });
-        return plain(statements.staffById.get(staffId));
-      });
-    },
-    useTotpStep: (staffId, step) => statements.useTotpStep.run(step, staffId, step).changes === 1,
-    addStaff(name, pin, actorId, source = 'ui') {
-      const hash = hashPin(pin);
-      return transaction(() => {
-        const added = insertStaff(name, hash, 0);
-        if (actorId) logAdmin(actorId, 'employee_added', added.name, { active: { from: null, to: true } }, now().toISOString(), { source });
-        return added.name;
-      });
-    },
-    setPin(name, pin, actorId, source = 'ui') {
-      const hash = hashPin(pin);
-      const clean = normalizeStaffName(name);
-      transaction(() => {
-        const employee = statements.employeeByName.get(clean);
-        if (!employee) throw new AppError('NO_EMPLOYEE');
-        statements.setPin.run(hash, clean);
-        if (actorId) logAdmin(actorId, 'employee_pin_reset', employee.name, { pin: { from: null, to: 'changed' } }, now().toISOString(), { source });
-      });
-    },
-    setActive(name, active, actorId, source = 'ui') {
-      const clean = normalizeStaffName(name);
-      transaction(() => {
-        const employee = statements.employeeByName.get(clean);
-        if (!employee) throw new AppError('NO_EMPLOYEE');
-        if (!statements.setActive.run(active ? 1 : 0, clean, active ? 1 : 0).changes) return;
-        if (actorId) {
-          logAdmin(actorId, active ? 'employee_enabled' : 'employee_disabled', employee.name,
-            { active: { from: !active, to: active } }, now().toISOString(), { source });
-        }
-      });
-    },
-    setOwnPin(staffId, pin, source = 'ui') {
-      const hash = hashPin(pin);
-      transaction(() => {
-        const staff = statements.staffById.get(staffId);
-        if (!staff) throw new AppError('SESSION_EXPIRED');
-        statements.setOwnPin.run(hash, staffId);
-        logAdmin(staffId, 'own_pin_changed', staff.name, { pin: { from: null, to: 'changed' } }, now().toISOString(), { source });
-      });
-      const staff = statements.staffById.get(staffId);
-      return { ...staff, admin: Boolean(staff.admin) };
-    },
-    listStaff: () => statements.listStaff.all().map((row) => ({ ...row, active: row.active === 1 })),
-    activeStaffNames: () => statements.activeNames.all().map((row) => row.name),
-    verifyStaff(name, pin) {
-      let staff = null;
-      try {
-        staff = statements.staffByName.get(normalizeStaffName(name));
-      } catch {
-        staff = null;
-      }
-      const format = typeof pin === 'string' && legacyPinPattern.test(pin);
-      const matches = secretMatches(format ? pin : '', staff?.pin_hash ?? dummyHash);
-      return matches && format && staff?.active === 1 ? {
-        id: staff.id, name: staff.name, admin: Boolean(staff.admin), revision: staff.revision,
-        totpSecret: staff.totp_secret, totpStep: staff.totp_step,
-      } : null;
-    },
-    verifyRecovery(name, code) {
-      let staff = null;
-      try {
-        staff = statements.staffByName.get(normalizeStaffName(name));
-      } catch {
-        staff = null;
-      }
-      const usable = staff?.admin === 1 && staff.active === 1 && Boolean(staff.recovery_hash);
-      const matches = secretMatches(normalizeRecoveryCode(code), usable ? staff.recovery_hash : dummyHash);
-      return matches && usable ? { id: staff.id, name: staff.name, revision: staff.revision } : null;
-    },
-    activeStaff(id) {
-      const staff = statements.staffById.get(id);
-      return staff?.active === 1 ? { ...staff, admin: Boolean(staff.admin) } : null;
-    },
-
     listRooms() {
       const rooms = new Map();
       for (const row of statements.rooms.all()) {
@@ -507,62 +442,12 @@ export function openDatabase(path = defaultDatabasePath, { now = () => new Date(
       }
       return [...rooms.values()].sort(byRoomNumber);
     },
-    addRoom(number, roomType, actorId, source = 'ui') {
-      const clean = normalizeRoomNumber(number);
-      if (!isRoomType(roomType)) throw new AppError('BAD_ROOM_TYPE');
-      return transaction(() => {
-        if (statements.roomByNumber.get(clean)) throw new AppError('ROOM_EXISTS', { room: clean });
-        statements.addRoom.run(clean, roomType, now().toISOString());
-        logAdmin(actorId, 'room_added', clean, { room_type: { from: null, to: roomType }, active: { from: null, to: true } },
-          now().toISOString(), { source });
-        return plain(statements.roomByNumber.get(clean));
-      });
-    },
-    updateRoom(number, { room_type, active }, actorId, source = 'ui') {
-      if (!isRoomType(room_type) || typeof active !== 'boolean') throw new AppError('BAD_ROOM_TYPE');
-      return transaction(() => {
-        const room = statements.roomByNumber.get(normalizeRoomNumber(number));
-        if (!room) throw new AppError('ROOM_UNKNOWN');
-        const changes = {};
-        if (room.room_type !== room_type) changes.room_type = { from: room.room_type, to: room_type };
-        if (Boolean(room.active) !== active) changes.active = { from: Boolean(room.active), to: active };
-        if (!Object.keys(changes).length) return plain(room);
-        statements.updateRoom.run(room_type, active ? 1 : 0, room.id);
-        const cheaper = changes.room_type?.from === 'double';
-        logAdmin(actorId, 'room_updated', room.number, changes, now().toISOString(),
-          { risk: cheaper ? 'high' : 'normal', reasons: cheaper ? ['cheaper_room'] : [], source });
-        return plain(statements.roomByNumber.get(room.number));
-      });
-    },
-
     listRates: allRates,
     currentRates(mode = 'hourly') {
       const at = now().toISOString();
       const rates = allRates();
       return Object.fromEntries(roomTypes.map((type) => [type, rateAt(rates, type, at, mode)]));
     },
-    setRate(roomType, rate, reason, actorId, source = 'ui', mode = 'hourly') {
-      if (!isRoomType(roomType)) throw new AppError('BAD_ROOM_TYPE');
-      if (!isPricingMode(mode)) throw new AppError('BAD_PRICING_MODE');
-      const night = mode === 'night';
-      const fields = night ? nightRateFields : rateFields;
-      if (!isValidRate(rate, fields)) throw new AppError('BAD_RATE');
-      const note = typeof reason === 'string' ? reason.trim() : '';
-      if (!plainText(note, 200)) throw new AppError('BAD_REASON');
-      return transaction(() => {
-        const at = now().toISOString();
-        const current = rateAt(allRates(), roomType, at, mode) ?? {};
-        const changes = Object.fromEntries(fields.filter((field) => current[field] !== rate[field])
-          .map((field) => [field, { from: current[field] ?? null, to: rate[field] }]));
-        if (!Object.keys(changes).length) throw new AppError('RATE_UNCHANGED');
-        statements.addRate.run(roomType, ...rateFields.map((field) => night ? 0 : rate[field]), at, actorId, at, note,
-          mode, ...nightRateFields.map((field) => night ? rate[field] : null));
-        if (note) changes.reason = { from: null, to: note };
-        logAdmin(actorId, 'rate_changed', roomType, changes, at, { risk: 'high', reasons: ['rate_changed'], source });
-        return rateAt(allRates(), roomType, at, mode);
-      });
-    },
-
     hotel: () => ({
       name: statements.setting.get('hotel_name')?.value ?? '',
       address: statements.setting.get('hotel_address')?.value ?? '',
